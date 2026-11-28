@@ -1,0 +1,30 @@
+# Archive freshness (BOX-336; BOX-337's log archive is covered unchanged).
+#
+# Every job that writes to the archive (storage2) publishes, through
+# `obs.archiveFreshnessCheck` in lib/observability.nix:
+#
+#   archive_last_success_timestamp_seconds{kind}   newest success, Unix time (0 = never)
+#   archive_max_age_seconds{kind}                  how old that may get
+#
+# One rule compares the two for every kind. It deliberately names no `kind`:
+# a new archive job joins the alert by publishing its series, and each job's
+# max age travels with it because the periods differ (the weekly metrics
+# backup allows 8 days; BOX-320's "no success in 2 days" is the daily log
+# export's).
+#
+# A 0 stamp (never succeeded, e.g. the share was never exported) fires too:
+# a backup that has never worked is the case this alert exists for.
+#
+# A job that runs and fails is already `SystemdUnitFailed` (generic rules);
+# this rule is what notices a job that silently stopped running.
+groups:
+  - name: archive-freshness
+    interval: 1m
+    rules:
+      - alert: ArchiveOrBackupStale
+        expr: (time() - archive_last_success_timestamp_seconds) > archive_max_age_seconds
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: {{ $labels.kind }} archive is stale'
+          description: 'No successful {{ $labels.kind }} write to the storage2 archive within its allowed age. Check the job (`systemctl list-timers` and `journalctl -u observability-metrics-backup` for metrics) and the share (`journalctl -u mnt-archive.mount`) on {{ $labels.instance }}.'

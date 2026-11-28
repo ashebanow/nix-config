@@ -56,6 +56,14 @@
   # modules/features/storage2.nix and is UniFi's own notification's job.
   my.storage2 = true;
 
+  # The archive on storage2 (BOX-336): NFS automount + weekly vmbackup, and
+  # BOX-337's daily log export to the same share. The export path is made by
+  # hand on the NAS (BOX-333) and is UNCONFIRMED: on 2026-11-28 storage2
+  # exported nothing (`showmount -e 10.40.0.59` was empty). Set this to what it
+  # lists; until then the mount fails and ArchiveOrBackupStale fires.
+  my.observabilityArchive = true;
+  my.observabilityArchiveExport = "/var/nfs/shared/observability";
+
   # Ingest is the one listener opened beyond loopback: other machines' agents
   # remote-write their metrics here. The port is VictoriaMetrics' default.
   my.observabilityIngestPort = 8428;
