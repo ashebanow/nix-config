@@ -70,7 +70,7 @@ outage), pass the UTC days. Only closed days (before today, UTC) are accepted,
 and only days still in VictoriaLogs (90 days) have anything to export.
 
 ```sh
-exe=$(systemctl show observability-log-archive -p ExecStart --value | grep -o '/nix/store/[^ ;]*/bin/observability-log-archive')
+exe=$(systemctl show observability-log-archive -p ExecStart --value | grep -o '/nix/store/[^ ;]*/bin/observability-log-archive' | head -1)
 cd /mnt/archive   # keeps the share mounted for the run
 sudo env $(systemctl show observability-log-archive -p Environment --value) "$exe" 2026-11-26 2026-11-27
 ```
