@@ -557,6 +557,85 @@ rec {
     '';
 
 
+  # ── The build-time gather (BOX-318) ───────────────────────────────────
+  #
+  # The hosts the observability host gathers rules, dashboards and redactions
+  # from: every host whose `observabilityAgent` flag is on. `selfHosts` is the
+  # committed flake's `nixosConfigurations`; `gatheredHosts` is the
+  # `my.observabilityGatheredHosts` test hook, which replaces it when non-empty.
+  # One function so every gather reads the same set.
+  agentHostsOf =
+    { gatheredHosts, selfHosts }:
+    lib.filterAttrs (_: host: host.config.my.observabilityAgent or false) (
+      if gatheredHosts == { } then selfHosts else gatheredHosts
+    );
+
+  # ── Archive freshness (BOX-336; BOX-337 plugs in) ─────────────────────
+  #
+  # A job that writes to the archive (storage2) cannot report that it stopped
+  # running, so each one leaves a stamp and a textfile check publishes it:
+  #
+  #   archive_last_success_timestamp_seconds{kind}  Unix time of the newest
+  #                                                 success; 0 = never
+  #   archive_max_age_seconds{kind}                 how old that may get
+  #
+  # `ArchiveOrBackupStale` (modules/features/archive.rules.yaml) fires on
+  # `time() - last_success > max_age` for *every* kind, so a new job joins the
+  # alert by declaring a check, never by editing the rule. The max age travels
+  # with the job because the jobs' periods differ (weekly metrics, daily logs).
+  #
+  # A timestamp rather than an age: if the check itself stops, the last
+  # published stamp stays put and the age still grows.
+  #
+  # The contract for a job, `kind` being e.g. "logs":
+  #   - on success only, write `date +%s` to `archiveStampFile kind`
+  #     (`recordArchiveSuccess kind` does it atomically);
+  #   - declare `my.observability.textfileChecks.archive-<kind> =
+  #     obs.archiveFreshnessCheck { inherit kind; maxAgeSeconds = …; };`
+  #   - a failed run needs nothing extra: the unit fails (SystemdUnitFailed)
+  #     and the stamp does not move.
+  archiveStateDirectory = "/var/lib/observability-archive";
+
+  archiveStampFile = kind: "${archiveStateDirectory}/${kind}.last-success";
+
+  # Shell snippet for a job's success path. Writes the stamp atomically so the
+  # check never reads half a number. Needs write access to
+  # `archiveStateDirectory` (root-owned, created by the archive module).
+  recordArchiveSuccess = kind: ''
+    stamp_tmp=$(mktemp ${archiveStateDirectory}/.${kind}.XXXXXX)
+    date +%s > "$stamp_tmp"
+    chmod 0644 "$stamp_tmp"
+    mv -f "$stamp_tmp" ${archiveStampFile kind}
+  '';
+
+  archiveFreshnessCheck =
+    {
+      kind,
+      maxAgeSeconds,
+      stampFile ? archiveStampFile kind,
+      interval ? "15m",
+    }:
+    {
+      # The stamp is world-readable; root only because the check needs *some*
+      # account in the textfile group and this one exists on every host.
+      user = "root";
+      inherit interval;
+      script = textfileScript "archive-${kind}" ''
+        stamp=$(cat ${lib.escapeShellArg stampFile} 2>/dev/null || true)
+        case "$stamp" in
+          "" | *[!0-9]*) stamp=0 ;;
+        esac
+        {
+          echo '# HELP archive_last_success_timestamp_seconds Unix time of the newest successful archive write (0 = never).'
+          echo '# TYPE archive_last_success_timestamp_seconds gauge'
+          echo 'archive_last_success_timestamp_seconds{kind="${kind}"}' "$stamp"
+          echo '# HELP archive_max_age_seconds Age the newest successful archive write may reach before it is stale.'
+          echo '# TYPE archive_max_age_seconds gauge'
+          echo 'archive_max_age_seconds{kind="${kind}"} ${toString maxAgeSeconds}'
+        } | emit_textfile
+      '';
+    };
+
   # ── Grafana datasource UIDs ───────────────────────────────────────────
   #
   # Fixed, because dashboards and the Alertmanager links inside them reference
