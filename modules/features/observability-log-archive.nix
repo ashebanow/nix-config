@@ -177,7 +177,7 @@
             # were lost (or never arrived). Not a day-file: no file means the
             # next run retries it, and the failed run keeps the stamp still so
             # the stale alert says so.
-            if [ "$(zstd -dc "$tmp" | head -c 1 | wc -c)" -eq 0 ]; then
+            if [ "$(zstd -dc "$tmp" 2>/dev/null | head -c 1 | wc -c)" -eq 0 ]; then
               echo "error: $day has no logs in VictoriaLogs; no day-file written" >&2
               rm -f "$tmp"
               trap - EXIT
