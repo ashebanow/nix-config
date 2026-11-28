@@ -714,6 +714,18 @@ let
       ) syslogFirewallLines
     )
   );
+  # Every interface the firewall trusts wholesale except loopback (on
+  # calamansi: tailscale0). NixOS appends a blanket `-i <iface> -j
+  # nixos-fw-accept` for each *before* `extraCommands`, so the per-source rules
+  # above never see that traffic: every tailnet node would reach UDP 514. Each
+  # must get a refuse rule *inserted* (`-I`) ahead of that accept, for IPv4 and
+  # IPv6 (`ip46tables`). Loopback stays open: the runbook's replay sends to
+  # 127.0.0.1:514.
+  syslogTrustedInterfaces = lib.remove "lo" hostCfg.networking.firewall.trustedInterfaces;
+  syslogRefusePattern = "ip46tables -w -I nixos-fw -i ([^ ]+) -p udp --dport ${toString syslogPort} -j nixos-fw-refuse";
+  syslogRefusedInterfaces = map (l: builtins.head (builtins.match syslogRefusePattern l)) (
+    builtins.filter (l: builtins.match syslogRefusePattern l != null) syslogFirewallLines
+  );
   # The fail-closed guard, exercised: an enabled receiver with no sources (and
   # one with a CIDR) must be an eval-time assertion failure, not a quiet "no
   # logs". Read from `config.assertions` so nothing is built.
@@ -2028,10 +2040,22 @@ let
       message = "UDP ${toString syslogPort} is not accepted from exactly the gateway (${syslogGatewaySource}) and storage2 (${syslogStorage2Source}); see result.syslogAcceptedSources.";
     }
     {
-      # Every rule naming the port is one of the per-source accepts above; a
-      # line without `-s` would open it to the whole LAN.
-      assertion = builtins.length syslogFirewallLines == builtins.length syslogAcceptedSources;
-      message = "A firewall rule mentions UDP ${toString syslogPort} without being a per-source accept for one of the two devices.";
+      # Every rule naming the port is a per-source accept above or a
+      # trusted-interface refuse below; a line without `-s` would open it to
+      # the whole LAN.
+      assertion =
+        builtins.length syslogFirewallLines
+        == builtins.length syslogAcceptedSources + builtins.length syslogRefusedInterfaces;
+      message = "A firewall rule mentions UDP ${toString syslogPort} without being a per-source accept for one of the two devices or a trusted-interface refuse.";
+    }
+    {
+      # Literal, not only "every trusted interface": a test that derived the
+      # set from the config would pass if tailscale0 stopped being listed there
+      # while something else still trusted it.
+      assertion =
+        builtins.elem "tailscale0" syslogRefusedInterfaces
+        && lib.all (i: builtins.elem i syslogRefusedInterfaces) syslogTrustedInterfaces;
+      message = "UDP ${toString syslogPort} is not refused on every trusted interface (${lib.concatStringsSep ", " syslogTrustedInterfaces}) ahead of its blanket accept, so every tailnet node can send syslog; see result.syslogRefusedInterfaces.";
     }
     {
       assertion = !syslogOpenToAll;
@@ -2352,6 +2376,7 @@ let
     syslogVlagentArgs = vlagentArgs;
     syslogFirewallLines = syslogFirewallLines;
     syslogAcceptedSources = syslogAcceptedSources;
+    syslogRefusedInterfaces = syslogRefusedInterfaces;
     committedLogRuleFiles = committedLogRuleFiles;
     syslogAlertNames = syslogAlertNames;
     vmalertLogsExecStart = vmalertLogsExecStart;

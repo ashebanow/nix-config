@@ -17,7 +17,9 @@ curl -s localhost:9428/select/logsql/query --data-urlencode 'query=_time:1h remo
 ```
 
 The source address tcpdump shows must be in `my.observabilitySyslogSources`;
-otherwise the firewall drops the packets and nothing reaches vlagent. In Grafana,
+otherwise the firewall drops the packets and nothing reaches vlagent. Over
+Tailscale the port is refused outright (tailscale0 is otherwise trusted), so a
+test packet must come from the LAN address or from calamansi itself. In Grafana,
 Explore → VictoriaLogs with the same `remote_ip:=…` filters is the per-device view.
 
 ## Replaying a failover

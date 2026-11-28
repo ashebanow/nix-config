@@ -88,11 +88,25 @@
         # every source. Same chain and `-w` as the ingest rules in
         # observability-host.nix. UDP only: neither device is configured for
         # TCP, and a TCP rule would open a port nothing listens on.
+        #
+        # Those accepts are appended, so they come after NixOS' blanket accept
+        # for each trusted interface. `tailscale0` is one (access.nix), which
+        # would let every tailnet node send syslog. So the port is refused on
+        # every trusted interface first, *inserted* at the head of the chain,
+        # for IPv4 and IPv6 alike. Derived from `trustedInterfaces` rather than
+        # naming tailscale0, so an interface trusted later is covered too.
+        # Loopback stays open: the runbook replays an event to 127.0.0.1:514.
         networking.firewall.extraCommands = lib.mkAfter (
-          lib.concatMapStringsSep "\n" (
-            source:
-            "iptables -w -A nixos-fw -p udp -s ${source} --dport ${toString syslogPort} -j nixos-fw-accept"
-          ) config.my.observabilitySyslogSources
+          lib.concatLines (
+            map (
+              iface:
+              "ip46tables -w -I nixos-fw -i ${iface} -p udp --dport ${toString syslogPort} -j nixos-fw-refuse"
+            ) (lib.remove "lo" config.networking.firewall.trustedInterfaces)
+            ++ map (
+              source:
+              "iptables -w -A nixos-fw -p udp -s ${source} --dport ${toString syslogPort} -j nixos-fw-accept"
+            ) config.my.observabilitySyslogSources
+          )
         );
 
         # ── The receiver ────────────────────────────────────────────────
