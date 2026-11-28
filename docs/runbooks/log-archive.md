@@ -81,7 +81,7 @@ One day with `jq`:
 
 ```sh
 f=/mnt/archive/logs/2026/11/27.jsonl.zst
-zstdcat $f | jq -c 'select(._SYSTEMD_UNIT == "bifrost.service") | {_time, _msg}' | head
+zstdcat $f | jq -c 'select(.CONTAINER_NAME == "bifrost-app") | {_time, _msg}' | head
 zstdcat $f | jq -s -c 'sort_by(._time)[] | {_time, _HOSTNAME, _msg}' | tail     # by time (loads the day into memory)
 ```
 
