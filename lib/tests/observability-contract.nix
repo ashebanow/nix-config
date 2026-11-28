@@ -1145,6 +1145,9 @@ let
         check "yesterday's day-file exists" test -s "$yf"
         check "no day-file for today (not closed)" test ! -e "$(dayfile "$today")"
         check "every exported line is JSON" jq -e . y.jsonl
+        # jq tolerates invalid UTF-8; DuckDB's read_json (the runbook's
+        # many-day reader) rejects the whole file on one bad byte.
+        check "every exported line is valid UTF-8" sh -c '! LC_ALL=C.UTF-8 grep -qaxv ".*" y.jsonl'
         check "yesterday holds exactly yesterday's lines" \
           test "$(jq -s 'length' y.jsonl)" = ${toString plantedYesterdayCount}
         check "yesterday holds only yesterday's times" \

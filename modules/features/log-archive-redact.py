@@ -76,17 +76,17 @@ def main(argv):
         sys.exit("usage: log-archive-redact [--check] PATTERNS.json")
     subs = [replacer(rx) for rx in load(argv[1])]
     # Journal fields can hold bytes that are not UTF-8, and VictoriaLogs
-    # passes them through. surrogateescape round-trips them unchanged (the
-    # archive keeps exactly what the store had) while the patterns still run
-    # over the text around them.
-    sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
+    # passes them through. They become U+FFFD here: the archive is read with
+    # jq and DuckDB, and DuckDB rejects a whole file over one invalid byte.
+    # The patterns still run over the text around them.
+    sys.stdout.reconfigure(encoding="utf-8", errors="strict")
     out = sys.stdout
     count = 0
     for number, line in enumerate(sys.stdin.buffer, 1):
         if not line.strip():
             continue
         try:
-            record = json.loads(line.decode("utf-8", "surrogateescape"))
+            record = json.loads(line.decode("utf-8", "replace"))
         except ValueError as e:
             sys.exit(f"input line {number} is not JSON: {e}")
         out.write(json.dumps(walk(record, subs), ensure_ascii=False,
