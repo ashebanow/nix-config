@@ -54,4 +54,4 @@ groups:
           severity: warning
         annotations:
           summary: 'The UniFi gateway reported a WAN failover'
-          description: 'The gateway logged {{ $value }} failover event(s) in the last 15 minutes. Check which WAN link dropped and whether it recovered. The lines are in VictoriaLogs: filter by the gateway''s remote_ip and cef.extension.UNIFIcategory:Internet.'
+          description: 'The gateway logged {{ $value }} failover event(s) in the last 15 minutes. Check which WAN link dropped and whether it recovered. The lines are in VictoriaLogs: filter by cef.device_product:="UniFi Network" and cef.extension.UNIFIcategory:Internet (UniFi sends from its Cloud Key, so remote_ip is not the gateway).'
