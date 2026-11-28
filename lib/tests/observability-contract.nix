@@ -2171,6 +2171,13 @@ let
       message = "The archive mount is not an idle-timeout automount over NFSv3 (noauto, x-systemd.automount, x-systemd.idle-timeout, nfsvers=3). BOX-336: the share mounts on access and unmounts when idle.";
     }
     {
+      assertion = lib.any (
+        f:
+        lib.hasPrefix "--collector.filesystem.mount-points-exclude=" f && lib.hasInfix "|${archivePath})" f
+      ) hostCfg.services.prometheus.exporters.node.extraFlags;
+      message = "node_exporter's filesystem collector does not exclude ${archivePath}. Its per-scrape statfs resets the automount's idle timeout, so the share never unmounts.";
+    }
+    {
       assertion = !(archiveOffCfg.fileSystems ? ${archivePath}) && !(archiveOffCfg.systemd.services ? observability-metrics-backup);
       message = "With my.observabilityArchive off, the archive mount or the backup unit still exists. The flag must own both.";
     }

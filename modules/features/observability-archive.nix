@@ -94,6 +94,15 @@
               ];
             };
 
+            # node_exporter's filesystem collector statfs()es every mount on each
+            # scrape, which counts as use and resets the idle timeout, so the
+            # share would never unmount (seen on calamansi 2026-11-28). Exclude it.
+            # The rest of the regex is node_exporter's own default, which this
+            # flag replaces rather than extends.
+            services.prometheus.exporters.node.extraFlags = [
+              "--collector.filesystem.mount-points-exclude=^(/(dev|proc|run/credentials/.+|sys|var/lib/docker/.+|var/lib/containers/storage/.+)|${archiveDir})($|/)"
+            ];
+
             systemd.tmpfiles.rules = [ "d ${obs.archiveStateDirectory} 0755 root root -" ];
 
             my.observability.rules.archive = {
