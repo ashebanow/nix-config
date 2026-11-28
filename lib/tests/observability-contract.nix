@@ -2176,8 +2176,8 @@ let
     }
     # BOX-336 "unmounts when idle": each archive job unmounts the share when it
     # stops, success or failure, so the next run gets a fresh mount and a NAS
-    # reboot in between cannot leave a stale handle. `+` runs it outside the
-    # unit's mount namespace, or it would only unmount the unit's private copy.
+    # reboot in between cannot leave a stale handle. It acts in PID 1's mount
+    # namespace (obs.archiveUnmount): from the unit's own it unmounts only a copy.
     {
       assertion = lib.all (svc: (svc.serviceConfig.ExecStopPost or null) == "+${obsHelper.archiveUnmount flake.nixosConfigurations.calamansi.pkgs}") [
         backupService
