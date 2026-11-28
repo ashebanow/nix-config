@@ -898,6 +898,7 @@ let
     "kPLANTED0123-PLANTEDsecret456"
     "b3BlbnNzaC1rZXktdjEAAAAAplanted"
     "zz-planted-424242"
+    "planted-binary-pw"
   ];
   # Context that must survive, as `jq` would print `._msg` or a field.
   survivingContext = [
@@ -942,8 +943,9 @@ let
     { _time = "@B@T08:00:00Z"; _msg = "from the day before"; host = "lumquat"; }
     { _time = "@T@T00:00:00Z"; _msg = "first of today"; host = "lumquat"; }
   ];
-  # Lines dated yesterday: every planted one plus "last of yesterday".
-  plantedYesterdayCount = builtins.length plantedLogLines - 2;
+  # Lines dated yesterday: all but the day-before and today lines, plus the
+  # non-UTF-8 line the test script adds itself.
+  plantedYesterdayCount = builtins.length plantedLogLines - 2 + 1;
 
   logExportTest =
     let
@@ -953,10 +955,11 @@ let
       );
       secretsFile = pkgs.writeText "planted-secrets.txt" (lib.concatLines plantedSecrets);
       contextFile = pkgs.writeText "surviving-context.txt" (lib.concatLines survivingContext);
-      # The unit's environment, with only the two scratch overrides.
+      # The unit's own LOG_ARCHIVE_* environment, with the URL and (below)
+      # the directory pointed at scratch. Not its PATH: the script has its own.
       exports = lib.concatStrings (
         lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg (toString v)}\n") (
-          gatheredExportEnv
+          lib.filterAttrs (k: _: lib.hasPrefix "LOG_ARCHIVE_" k) gatheredExportEnv
           // {
             LOG_ARCHIVE_URL = "http://127.0.0.1:19428";
           }
@@ -993,9 +996,24 @@ let
         dayfile() { echo "$LOG_ARCHIVE_DIR/''${1:0:4}/''${1:5:2}/''${1:8:2}.jsonl.zst"; }
 
         sed -e "s/@Y@/$y/g" -e "s/@B@/$b/g" -e "s/@T@/$today/g" ${fixture} \
-          | curl -sS --fail -X POST --data-binary @- \
+          | curl -sS --fail -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
               'http://127.0.0.1:19428/insert/jsonline?_stream_fields=host'
-        curl -sS --fail http://127.0.0.1:19428/internal/force_flush
+        # A line that is not valid UTF-8 (a binary journal field; the live
+        # store has them): it must be exported, and redacted, not fail the run.
+        printf '{"_time":"%sT12:00:11Z","_msg":"binary \xfc byte password=planted-binary-pw","host":"lumquat"}\n' "$y" \
+          | curl -sS --fail -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
+              'http://127.0.0.1:19428/insert/jsonline?_stream_fields=host'
+
+        # Ingested rows become queryable a moment after the flush; wait for
+        # all of them so the export cannot race the store.
+        for _ in $(seq 1 100); do
+          curl -sS --fail -X POST http://127.0.0.1:19428/internal/force_flush
+          n=$(curl -sS http://127.0.0.1:19428/select/logsql/query \
+                --data-urlencode 'query=* | stats count() n' | jq -r '.n // 0')
+          [ "$n" = ${toString (builtins.length plantedLogLines + 1)} ] && break
+          sleep 0.2
+        done
+        check "every planted line was ingested" test "$n" = ${toString (builtins.length plantedLogLines + 1)}
 
         ${exports}
         export LOG_ARCHIVE_DIR="$TMPDIR/archive/logs"
