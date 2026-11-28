@@ -1045,6 +1045,12 @@ let
   # Lines dated yesterday: all but the day-before and today lines, plus the
   # non-UTF-8 line the test script adds itself.
   plantedYesterdayCount = builtins.length plantedLogLines - 2 + 1;
+  # The unit's catch-up window, read from its environment. Every day in it
+  # gets a line in the scratch store; the test then widens it by one empty day.
+  catchUpDays = lib.toInt (gatheredExportEnv.LOG_ARCHIVE_CATCH_UP_DAYS or "7");
+  # The planted lines, the non-UTF-8 one, and one filler for each of days
+  # 3..catchUpDays.
+  ingestedCount = builtins.length plantedLogLines + 1 + (catchUpDays - 2);
 
   logExportTest =
     let
@@ -1103,16 +1109,24 @@ let
           | curl -sS --fail -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
               'http://127.0.0.1:19428/insert/jsonline?_stream_fields=host'
 
+        # One line on each remaining day of the catch-up window: a closed day
+        # with no logs is a failed export (below), so the plain runs need a
+        # store with no gaps, as a healthy host has.
+        for i in $(seq 3 ${toString catchUpDays}); do
+          printf '{"_time":"%sT06:00:00Z","_msg":"filler","host":"lumquat"}\n' "$(date -u -d "$today - $i days" +%F)"
+        done | curl -sS --fail -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
+          'http://127.0.0.1:19428/insert/jsonline?_stream_fields=host'
+
         # Ingested rows become queryable a moment after the flush; wait for
         # all of them so the export cannot race the store.
         for _ in $(seq 1 100); do
           curl -sS --fail -X POST http://127.0.0.1:19428/internal/force_flush
           n=$(curl -sS http://127.0.0.1:19428/select/logsql/query \
                 --data-urlencode 'query=* | stats count() n' | jq -r '.n // 0')
-          [ "$n" = ${toString (builtins.length plantedLogLines + 1)} ] && break
+          [ "$n" = ${toString ingestedCount} ] && break
           sleep 0.2
         done
-        check "every planted line was ingested" test "$n" = ${toString (builtins.length plantedLogLines + 1)}
+        check "every planted line was ingested" test "$n" = ${toString ingestedCount}
 
         ${exports}
         export LOG_ARCHIVE_DIR="$TMPDIR/archive/logs"
@@ -1161,6 +1175,23 @@ let
         check "re-export reproduces the same lines" \
           bash -c 'cmp <(sort y.jsonl) <(zstdcat "$1" | sort)' _ "$yf"
         check "refuses to export today (not closed)" bash -c '! "$@"' _ ${gatheredExportExecStart} "$today"
+
+        # A closed day with no logs is lost data, not an empty success: the run
+        # fails (so ExecStartPost never moves the stamp and the stale alert
+        # fires) and leaves no day-file, so the next run retries it. Once in
+        # the catch-up window (one day further back than the unit looks)...
+        gap=$(date -u -d "$today - $((LOG_ARCHIVE_CATCH_UP_DAYS + 1)) days" +%F)
+        (cd "$LOG_ARCHIVE_DIR" && find . -type f | sort | xargs sha256sum) > before-gap.sum
+        check "a closed day with no logs fails the run" \
+          bash -c '! LOG_ARCHIVE_CATCH_UP_DAYS=$((LOG_ARCHIVE_CATCH_UP_DAYS + 1)) "$@"' _ ${gatheredExportExecStart}
+        check "and leaves no day-file for it" test ! -e "$(dayfile "$gap")"
+        check "the other days are untouched by the failed run" \
+          bash -c 'cd "$LOG_ARCHIVE_DIR" && find . -type f | sort | xargs sha256sum | cmp - "$1"' _ "$TMPDIR/before-gap.sum"
+        # ...and once named explicitly.
+        empty=$(date -u -d "$today - 20 days" +%F)
+        check "an explicit export of a day with no logs fails" bash -c '! "$@"' _ ${gatheredExportExecStart} "$empty"
+        check "and writes no day-file" test ! -e "$(dayfile "$empty")"
+        check "no temporary files are left after the failures" test -z "$(find "$LOG_ARCHIVE_DIR" -name '.*')"
 
         echo all-checks-ran >> "$results"
         if grep -q '^FAIL' "$results"; then

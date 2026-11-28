@@ -18,6 +18,11 @@
 #   3. ExecStartPost moves the `logs` success stamp; the freshness check
 #      publishes it, and the generic stale rule fires after 2 days without.
 #
+# A closed day for which VictoriaLogs returns no rows at all is a failure, not
+# an empty day-file: the run exports what it can, then exits non-zero, so the
+# stamp stays put and the day is retried by every run until it leaves the
+# catch-up window. A healthy host logs every day; an empty one is lost data.
+#
 # Today is never exported (it is not closed), and the catch-up window is why
 # one missed run heals itself instead of leaving a hole.
 #
@@ -145,6 +150,9 @@
           url=$LOG_ARCHIVE_URL
           dir=$LOG_ARCHIVE_DIR
           today=$(date -u +%F)
+          # Days that came back empty. The run carries on (other days and
+          # retention still happen) and fails at the end.
+          empty_days=()
 
           dayfile() { echo "$dir/''${1:0:4}/''${1:5:2}/''${1:8:2}.jsonl.zst"; }
 
@@ -161,8 +169,16 @@
               | log-archive-redact "$LOG_ARCHIVE_REDACTIONS" \
               | zstd -q -12 -T0 > "$tmp"
             zstd -tq "$tmp"
+            # Every closed day has logs on a healthy host, so none means they
+            # were lost (or never arrived). Not a day-file: no file means the
+            # next run retries it, and the failed run keeps the stamp still so
+            # the stale alert says so.
             if [ "$(zstd -dc "$tmp" | head -c 1 | wc -c)" -eq 0 ]; then
-              echo "warning: $day has no logs in VictoriaLogs; writing an empty day-file" >&2
+              echo "error: $day has no logs in VictoriaLogs; no day-file written" >&2
+              rm -f "$tmp"
+              trap - EXIT
+              empty_days+=("$day")
+              return 0
             fi
             chmod 0644 "$tmp"
             mv -f "$tmp" "$file"
@@ -204,6 +220,11 @@
           find "$dir" -mindepth 1 -type d -empty -delete
           # Temp files of a run that was killed outright (no EXIT trap).
           find "$dir" -name '.*.jsonl.zst.*' -mmin +1440 -delete
+
+          if [ ''${#empty_days[@]} -gt 0 ]; then
+            echo "failed: no logs in VictoriaLogs for ''${empty_days[*]}" >&2
+            exit 1
+          fi
         '';
       };
     in

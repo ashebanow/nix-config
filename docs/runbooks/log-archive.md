@@ -130,5 +130,11 @@ the 2-day allowance. Two in a row do.
   day-file (temp file, then rename) and does not move the stamp.
 - `input line N is not JSON`: the VictoriaLogs stream was cut off or changed
   shape; check `journalctl -u victorialogs`.
-- `warning: … has no logs`: an empty day-file was written. Expected only for
-  days before VictoriaLogs had data; otherwise query the store for that day.
+- `error: … has no logs in VictoriaLogs`: that closed UTC day came back with
+  no rows. The run exports every other day, then fails without writing a
+  day-file for it or moving the stamp, and every later run retries it until
+  it leaves the 7-day catch-up window, so `ArchiveOrBackupStale{kind="logs"}`
+  stays firing that long. Query the store for that day
+  (`_time:[2026-11-20T00:00:00Z, 2026-11-21T00:00:00Z) | stats count()`). If
+  the logs really are gone (calamansi was off all day), there is nothing to
+  recover: silence the alert until the day ages out of the window.
