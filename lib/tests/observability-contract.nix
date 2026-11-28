@@ -2,7 +2,8 @@
 # BOX-327 (a remote agent, GPU telemetry, the Host detail dashboard), BOX-330
 # (journal shipping and the log store), BOX-329 (rules and the alerting path),
 # BOX-331 (container metrics, llama.cpp scrape targets, rules, dashboards) and
-# BOX-332 (textfile checks and the bifrost dashboard).
+# BOX-332 (textfile checks and the bifrost dashboard) and BOX-336 (the archive
+# share, the weekly metrics backup and the generic archive-stale rule).
 #
 # The seam this ticket establishes is "a feature module declares a source and
 # the machine's machinery picks it up". That is exactly what BOX-331
@@ -290,6 +291,7 @@ let
     calamansi = flake.nixosConfigurations.calamansi.extendModules {
       modules = [
         { config.my.storage2 = lib.mkForce false; }
+        { config.my.observabilityArchive = lib.mkForce false; }
         { config.my.observabilityGatheredHosts = { }; }
       ];
     };
@@ -676,6 +678,146 @@ let
     "HotHardware"
   ];
   allAlertNames = builtins.concatMap alertNamesIn committedRuleFiles;
+
+  # ── BOX-336: the archive share and the weekly metrics backup ────────
+  #
+  # Read from the committed calamansi: the mount, the backup unit and the
+  # freshness check are properties of the real deployment. The stale rule is
+  # exercised for behaviour, not just presence, by `archiveRuleTest` below.
+  archivePath = hostCfg.my.observabilityArchivePath;
+  archiveMount = hostCfg.fileSystems.${archivePath} or null;
+  archiveMountOptions = if archiveMount == null then [ ] else archiveMount.options;
+  backupService = hostCfg.systemd.services.observability-metrics-backup or { };
+  backupExecStart = backupService.serviceConfig.ExecStart or "";
+  backupTimer = (hostCfg.systemd.timers.observability-metrics-backup or { }).timerConfig or { };
+  archiveMetricsCheck = hostCfg.systemd.services."textfile-check-archive-metrics" or { };
+  archiveMetricsScript = archiveMetricsCheck.script or "";
+  archiveRuleFiles = builtins.filter (n: lib.hasPrefix "calamansi-archive." n) committedRuleFiles;
+  archiveRuleNames = builtins.concatMap alertNamesIn archiveRuleFiles;
+
+  # The seam BOX-337 plugs into: a second archive job (the daily log export)
+  # declared the way that ticket will declare it, with nothing but the helper
+  # and the shared option. It must get its own check unit, publish its own
+  # `kind`, and need no rule of its own (the stale rule is generic over kind).
+  logArchiveConsumerModule = {
+    config.my.observability.textfileChecks.archive-logs = obsHelper.archiveFreshnessCheck {
+      kind = "logs";
+      maxAgeSeconds = 2 * 86400;
+    };
+  };
+  logArchiveCfg =
+    (flake.nixosConfigurations.calamansi.extendModules {
+      modules = [ logArchiveConsumerModule ];
+    }).config;
+  logArchiveScript = logArchiveCfg.systemd.services."textfile-check-archive-logs".script or "";
+
+  # With the archive flag off, nothing about the share may exist: a mount unit
+  # for a NAS a host never uses is a boot-time network dependency for nothing.
+  archiveOffCfg =
+    (flake.nixosConfigurations.calamansi.extendModules {
+      modules = [ { config.my.observabilityArchive = lib.mkForce false; } ];
+    }).config;
+
+  # ── BOX-336: the stale rule, run ────────────────────────────────────
+  #
+  # `vmalert-tool unittest` against the committed rule file, built here (this
+  # eval already builds alertmanager.yml, so it runs on a Linux host anyway).
+  # Asserting the rule *fires* on a skipped backup is the acceptance criterion
+  # in the only form a build can check; the on-host version replays it live.
+  #
+  # The test supplies its own `archive_max_age_seconds`, which is the point:
+  # the rule compares each kind against the max age that kind publishes, so a
+  # weekly job and a daily job share one rule without either borrowing the
+  # other's threshold.
+  archiveRulesFile = ../../modules/features/archive.rules.yaml;
+  archiveRuleTest =
+    let
+      pkgs = flake.nixosConfigurations.calamansi.pkgs;
+      testFile = pkgs.writeText "archive-rules-test.yaml" (
+        builtins.toJSON {
+          rule_files = [ "${archiveRulesFile}" ];
+          evaluation_interval = "1m";
+          tests = [
+            {
+              interval = "1m";
+              input_series = [
+                # Last success at t=60s, allowed age 1h: stale from ~t=61m.
+                {
+                  series = ''archive_last_success_timestamp_seconds{kind="metrics",instance="calamansi"}'';
+                  values = "60+0x180";
+                }
+                {
+                  series = ''archive_max_age_seconds{kind="metrics",instance="calamansi"}'';
+                  values = "3600+0x180";
+                }
+                # Same stamp, but a 2-day allowance: must stay quiet throughout.
+                {
+                  series = ''archive_last_success_timestamp_seconds{kind="logs",instance="calamansi"}'';
+                  values = "60+0x180";
+                }
+                {
+                  series = ''archive_max_age_seconds{kind="logs",instance="calamansi"}'';
+                  values = "172800+0x180";
+                }
+                # Never succeeded: a 0 stamp is the stalest state there is.
+                {
+                  series = ''archive_last_success_timestamp_seconds{kind="never",instance="calamansi"}'';
+                  values = "0+0x180";
+                }
+                {
+                  series = ''archive_max_age_seconds{kind="never",instance="calamansi"}'';
+                  values = "86400000+0x180";
+                }
+              ];
+              alert_rule_test = [
+                {
+                  eval_time = "30m";
+                  alertname = "ArchiveOrBackupStale";
+                  exp_alerts = [
+                    {
+                      exp_labels = {
+                        kind = "never";
+                        instance = "calamansi";
+                        severity = "warning";
+                      };
+                    }
+                  ];
+                }
+                {
+                  eval_time = "2h";
+                  alertname = "ArchiveOrBackupStale";
+                  exp_alerts = [
+                    {
+                      exp_labels = {
+                        kind = "metrics";
+                        instance = "calamansi";
+                        severity = "warning";
+                      };
+                    }
+                    {
+                      exp_labels = {
+                        kind = "never";
+                        instance = "calamansi";
+                        severity = "warning";
+                      };
+                    }
+                  ];
+                }
+              ];
+            }
+          ];
+        }
+      );
+    in
+    pkgs.runCommand "archive-rules-unittest" { nativeBuildInputs = [ pkgs.victoriametrics ]; } ''
+      cd "$TMPDIR"
+      if vmalert-tool unittest --files ${testFile} > log 2>&1; then
+        echo pass > $out
+      else
+        { echo fail; cat log; } > $out
+      fi
+    '';
+  archiveRuleTestResult = builtins.readFile archiveRuleTest;
 
 
   # ── Assertions ──────────────────────────────────────────────────────
@@ -1193,14 +1335,15 @@ let
     {
       assertion =
         builtins.filter (n: lib.hasPrefix "textfile-check-" n) (builtins.attrNames hostCfg.systemd.services)
-        == [ ];
-      message = "The observability host has textfile-check units even though it declares no checks. The check units must appear only with the entries that need them.";
+        == map (n: "textfile-check-${n}") (builtins.attrNames hostCfg.my.observability.textfileChecks);
+      message = "The observability host has textfile-check units it does not declare. The check units must appear only with the entries that need them.";
     }
 
     # A declared check becomes a service *and* a timer, named after the entry.
     {
       assertion =
         checkNames == [
+          "textfile-check-archive-metrics" # calamansi's own (BOX-336)
           "textfile-check-demo-db"
           "textfile-check-disk-snapshot"
         ];
@@ -1481,6 +1624,107 @@ let
     {
       assertion = lib.all (n: builtins.elem n allAlertNames) overviewAlertBoundNames;
       message = "A rule the Overview's status panels mirror (${lib.concatStringsSep ", " overviewAlertBoundNames}) is not among the committed alert names. Either a rule was renamed and the dashboard kept the old shape, or the panel was written against something that never existed.";
+    }
+
+    # ── BOX-336: the archive share and the weekly metrics backup ─────────
+
+    # The share is NFS from storage2, on demand, and lets go when idle. NFSv3
+    # because storage2's portmapper registers only `nfs` v3 (rpcinfo, probed
+    # 2026-11-28); a v4 mount would fail with "Protocol not supported".
+    {
+      assertion =
+        archiveMount != null
+        && archiveMount.fsType == "nfs"
+        && archiveMount.device == "${hostCfg.my.storage2Address}:${hostCfg.my.observabilityArchiveExport}";
+      message = "calamansi has no NFS mount of storage2's archive export at my.observabilityArchivePath. The metrics backup would write to the local disk it is meant to survive.";
+    }
+    {
+      assertion =
+        lib.all (o: builtins.elem o archiveMountOptions) [
+          "noauto"
+          "x-systemd.automount"
+          "x-systemd.idle-timeout=${hostCfg.my.observabilityArchiveIdleTimeout}"
+          "nfsvers=3"
+        ];
+      message = "The archive mount is not an idle-timeout automount over NFSv3 (noauto, x-systemd.automount, x-systemd.idle-timeout, nfsvers=3). BOX-336: the share mounts on access and unmounts when idle.";
+    }
+    {
+      assertion = !(archiveOffCfg.fileSystems ? ${archivePath}) && !(archiveOffCfg.systemd.services ? observability-metrics-backup);
+      message = "With my.observabilityArchive off, the archive mount or the backup unit still exists. The flag must own both.";
+    }
+    {
+      assertion = !(lumquat.fileSystems ? ${archivePath});
+      message = "lumquat mounts the archive share. Only the observability host writes to it.";
+    }
+
+    # The backup: vmbackup, of the store's real data path, through a snapshot
+    # on its loopback listener, into the share — the same -dst every week,
+    # which is what makes it incremental.
+    {
+      assertion =
+        lib.hasInfix "/bin/vmbackup" backupExecStart
+        && lib.hasInfix "-storageDataPath=/var/lib/${hostCfg.services.victoriametrics.stateDir}" backupExecStart
+        && lib.hasInfix "-snapshot.createURL=http://127.0.0.1:8428/snapshot/create" backupExecStart
+        && lib.hasInfix "-dst=fs://${archivePath}/vmbackup" backupExecStart;
+      message = "The metrics backup does not run vmbackup of /var/lib/victoriametrics via a loopback snapshot into fs://<archive>/vmbackup. Any of those wrong and the backup is empty, fails, or lands off the share.";
+    }
+    {
+      assertion = builtins.elem archivePath (backupService.unitConfig.RequiresMountsFor or [ ]);
+      message = "The backup unit does not require the archive mount, so it could run (and write) with the share absent.";
+    }
+    {
+      # The process sits *in* the share for its whole run, so the automount's
+      # idle timeout cannot expire it mid-backup.
+      assertion = (backupService.serviceConfig.WorkingDirectory or "") == archivePath;
+      message = "The backup unit's working directory is not the archive mount point, so the idle timeout could unmount the share between two of vmbackup's file writes.";
+    }
+    {
+      assertion = !(builtins.elem "multi-user.target" (backupService.wantedBy or [ ]));
+      message = "The backup service is wanted by multi-user.target, so every boot and every switch would start a full-store backup. The timer is the only thing that starts it.";
+    }
+    {
+      assertion =
+        (backupTimer.OnCalendar or null) == hostCfg.my.observabilityMetricsBackupSchedule
+        && (backupTimer.Persistent or false);
+      message = "The backup timer does not run on my.observabilityMetricsBackupSchedule with Persistent=true. Without Persistent, a calamansi that was off at backup time skips the week.";
+    }
+
+    # Freshness: the check publishes when the newest backup succeeded and the
+    # age it is allowed to reach — the two series the stale rule compares.
+    {
+      assertion =
+        lib.hasInfix ''archive_last_success_timestamp_seconds{kind="metrics"}'' archiveMetricsScript
+        && lib.hasInfix ''archive_max_age_seconds{kind="metrics"}'' archiveMetricsScript;
+      message = "calamansi has no textfile-check-archive-metrics publishing archive_last_success_timestamp_seconds and archive_max_age_seconds for kind=\"metrics\". The stale alert would have nothing to compare.";
+    }
+    {
+      assertion =
+        backupService ? serviceConfig.ExecStartPost
+        && lib.hasInfix (obsHelper.archiveStampFile "metrics") (builtins.readFile backupService.serviceConfig.ExecStartPost);
+      message = "The backup does not record its success in obs.archiveStampFile \"metrics\", the file the freshness check reads. The stamp would never move and the alert would fire forever.";
+    }
+
+    # The rule: one stale rule, generic over kind.
+    {
+      assertion = builtins.elem "ArchiveOrBackupStale" archiveRuleNames;
+      message = "No ArchiveOrBackupStale rule reached calamansi's vmalert rule directory. A skipped backup would raise nothing.";
+    }
+    {
+      assertion = !(lib.hasInfix "kind=" (builtins.readFile archiveRulesFile));
+      message = "archive.rules.yaml selects a specific `kind`. The stale rule must be generic so BOX-337's log archive is covered by publishing its series, not by editing the rule.";
+    }
+    {
+      assertion = archiveRuleTestResult == "pass\n";
+      message = "vmalert-tool unittest of ArchiveOrBackupStale failed: a stale or never-succeeded archive job must fire, and one within its own max age must not.\n${archiveRuleTestResult}";
+    }
+
+    # The BOX-337 seam: a second kind plugs in with the helper alone.
+    {
+      assertion =
+        lib.hasInfix ''archive_last_success_timestamp_seconds{kind="logs"}'' logArchiveScript
+        && lib.hasInfix ''archive_max_age_seconds{kind="logs"} 172800'' logArchiveScript
+        && lib.hasInfix (obsHelper.archiveStampFile "logs") logArchiveScript;
+      message = "obs.archiveFreshnessCheck { kind = \"logs\"; ... } did not render a check publishing kind=\"logs\" series from obs.archiveStampFile \"logs\". BOX-337 cannot plug into the stale alert.";
     }
   ];
 
