@@ -26,7 +26,7 @@ history only ever mentions `10.40.60.0/24`, so it looks like the whole LAN.
 
 | Host | Address | Notes |
 | --- | --- | --- |
-| gateway | `10.40.60.1` | UniFi gateway; CEF syslog source (BOX-335) |
+| gateway | `10.40.60.1` | UniFi gateway; also `10.40.0.1` on the server side (see below) |
 | bergamot | `10.40.60.74` | macOS workstation |
 | miracle_max | `10.40.60.97` | macOS workstation |
 | printer | `10.40.60.111` | IPP Everywhere (`hosts/yuzu/configuration.nix`) |
@@ -53,6 +53,16 @@ ingest port is unreachable" rather than "the rule is wrong".
 | --- | --- | --- |
 | `hosts/calamansi/configuration.nix` → `my.observabilityHostAllowedSources` | `10.40.0.87` | this file |
 | `hosts/lumquat/configuration.nix` → `my.observabilityHostAddress` | `10.40.0.61` | this file (BOX-324) |
+| `hosts/calamansi/configuration.nix` → `my.observabilitySyslogSources` | `10.40.0.1`, `10.40.0.59` | this file (BOX-335) |
 
-When BOX-335 lands the CEF syslog path, `my.observabilityHostAllowedSources` on
-calamansi gains the gateway (`10.40.60.1`) and storage2 (`10.40.0.59`).
+## The gateway has two addresses
+
+The gateway routes between the subnets, so it is `.1` on both: `10.40.60.1`
+and `10.40.0.1` (calamansi's default route). Traffic it *originates* toward
+calamansi — its CEF syslog — leaves through the server-side interface and
+carries `10.40.0.1` as its source, so that is the address calamansi's UDP 514
+rule names. A rule for `10.40.60.1` would match nothing. Confirm on calamansi
+with `tcpdump -ni any udp port 514` once the export is on (BOX-333).
+
+The syslog devices are deliberately not in `my.observabilityHostAllowedSources`:
+that list opens the TCP ingest ports, and the devices get UDP 514 only.

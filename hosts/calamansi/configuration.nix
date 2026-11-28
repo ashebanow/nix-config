@@ -72,11 +72,21 @@
   # The house runs two subnets: 10.40.0.0/24 carries lumquat (10.40.0.87),
   # calamansi (10.40.0.61), storage2 (10.40.0.59) and miraclemax's secondary
   # (10.40.0.240); 10.40.60.0/24 carries bergamot (.74), miracle_max (.97), the
-  # printer (.111) and the gateway (.1).
+  # printer (.111) and the gateway (.1). The gateway is .1 on both sides.
   #
-  # BOX-324 must also add the UniFi gateway and storage2 here when the syslog
-  # path lands (BOX-335): those are 10.40.60.1 and 10.40.0.59 respectively.
+  # The syslog devices are *not* added here — see my.observabilitySyslogSources.
   my.observabilityHostAllowedSources = [ "10.40.0.87" ];
+
+  # CEF syslog from the UniFi gateway and storage2 (BOX-335). Separate from the
+  # list above on purpose: these devices get UDP 514 and nothing else. The
+  # gateway is listed by the address its packets *arrive from* — its interface
+  # on this subnet (`10.40.0.1`, calamansi's default route), not its
+  # `10.40.60.1` workstation-side address. See docs/network.md.
+  my.observabilitySyslog = true;
+  my.observabilitySyslogSources = [
+    "10.40.0.1" # gateway
+    "10.40.0.59" # storage2
+  ];
 
   # Nothing else is decided yet. my.cockpit only if the observability work
   # wants it (BOX-325 renamed my.monitoring to my.cockpit; lumquat keeps it).

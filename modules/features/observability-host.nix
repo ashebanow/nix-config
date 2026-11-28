@@ -9,6 +9,7 @@
 #   VictoriaLogs      log store and query (BOX-330)
 #   Grafana           display, provisioned from the repo (BOX-326)
 #   vmalert           evaluate every agent host's rules (BOX-329)
+#   vmalert-logs      the same, for `logs` rules against VictoriaLogs (BOX-335)
 #   Alertmanager      route and deliver, Pushover + healthchecks.io (BOX-329)
 #
 # The archive jobs (BOX-336/337) land here too — same flag, same machine, one
@@ -249,10 +250,11 @@
 
       allRules = defaultRules // gatheredRules;
 
-      # One vmalert instance per `type`. Only `metrics` exists in v1 — the
-      # `logs` type needs VictoriaLogs (BOX-330) — so this is a filter rather
-      # than a fan-out, and declaring a `logs` ruleset before BOX-330 is an
-      # assertion failure rather than a vmalert that queries nothing.
+      # One vmalert instance per `type`, each with its own rule farm and
+      # datasource: `metrics` rules are MetricsQL against VictoriaMetrics,
+      # `logs` rules are LogsQL against VictoriaLogs (BOX-335's WAN failover is
+      # an event, not a series). The languages are not interchangeable — a
+      # LogsQL rule in the metrics instance fails every evaluation, silently.
       metricRules = obs.rulesetsOfType "metrics" allRules;
       logRules = obs.rulesetsOfType "logs" allRules;
 
@@ -262,6 +264,7 @@
       # A `linkFarm`, not a copy, so this is the *only* place a rule file exists
       # in the store: the validation below adds no second copy to drift from it.
       ruleDir = pkgs.linkFarm "vmalert-rules-metrics" (obs.mkRuleFiles metricRules);
+      logRuleDir = pkgs.linkFarm "vmalert-rules-logs" (obs.mkRuleFiles logRules);
 
       # ── Build-time rule validation ──────────────────────────────────────
       #
@@ -281,22 +284,43 @@
       # a rule ever exists in the store: there is one rendered directory and the
       # check merely proves it parses. `ruleDir` is what vmalert loads and what a
       # test can read without building anything.
-      ruleCheck =
-        pkgs.runCommand "vmalert-rules-metrics"
+      #
+      # One builder for both instances. The `logs` check passes
+      # `-rule.defaultRuleType=vlogs` so the LogsQL is parsed as LogsQL; that is
+      # what rejects a vlogs `expr` without a `| stats` pipe, or a `type:` placed
+      # on a rule instead of its group.
+      mkRuleCheck =
+        name: dir: extraArgs:
+        pkgs.runCommand name
           {
             nativeBuildInputs = [ pkgs.victoriametrics ];
           }
           ''
             set -eu
             vmalert -dryRun \
-              -rule="${ruleDir}/*.yaml" \
+              -rule="${dir}/*.yaml" \
               -notifier.url=http://127.0.0.1:${toString config.my.observabilityAlertmanagerPort} \
-              -datasource.url=http://127.0.0.1:${toString config.my.observabilityIngestPort}
+              ${lib.escapeShellArgs extraArgs}
             mkdir -p $out
-            for f in ${ruleDir}/*.yaml; do
+            for f in ${dir}/*.yaml; do
               ln -s "$f" "$out/$(basename "$f")"
             done
           '';
+
+      metricsDatasourceArgs = [
+        "-datasource.url=http://127.0.0.1:${toString config.my.observabilityIngestPort}"
+      ];
+      logsDatasourceArgs = [
+        "-datasource.url=http://127.0.0.1:${toString config.my.observabilityLogsPort}"
+        "-rule.defaultRuleType=vlogs"
+      ];
+
+      ruleCheck = mkRuleCheck "vmalert-rules-metrics" ruleDir metricsDatasourceArgs;
+      logRuleCheck = mkRuleCheck "vmalert-rules-logs" logRuleDir logsDatasourceArgs;
+
+      # The logs instance's loopback port. Not an option, like the healthchecks
+      # bridge's: only this module and its own scrape job name it.
+      vmalertLogsPort = 8881;
 
       # ── Alertmanager ────────────────────────────────────────────────────
       #
@@ -339,7 +363,12 @@
           ];
           relabel_configs = [ (obs.rewriteInstanceTo "alertmanager") ];
         }
-      ];
+      ]
+      ++ lib.optional (logRules != { }) {
+        job_name = "vmalert-logs";
+        static_configs = [ { targets = [ "127.0.0.1:${toString vmalertLogsPort}" ]; } ];
+        relabel_configs = [ (obs.rewriteInstanceTo "vmalert-logs") ];
+      };
 
       # The rendered Alertmanager config, as the file nixpkgs' module needs.
       # `lib.mkForce` on `ExecStart` references this exact file, so the template
@@ -435,14 +464,6 @@
           {
             assertion = config.my.access;
             message = "my.observabilityHost requires my.access: Grafana is published over Tailscale Serve, which needs tailscaled running on this host.";
-          }
-          # A `logs` ruleset has nowhere to run yet. Declaring one before
-          # VictoriaLogs exists (BOX-330) would silently produce no alerts,
-          # which is the failure mode this ticket exists to prevent, so it is a
-          # build error that names the ticket instead.
-          {
-            assertion = logRules == { };
-            message = "A my.observability.rules entry declares type = \"logs\", but the VictoriaLogs datasource and its vmalert instance are BOX-330. Declare the ruleset with type = \"metrics\" (the default) or wait for BOX-330.";
           }
           # A ruleset that names no files contributes nothing, and looks exactly
           # like a feature whose rules were forgotten. Fail at eval.
@@ -935,8 +956,9 @@
 
         # ── vmalert: evaluate rules, notify Alertmanager ───────────────
         #
-        # One instance, for metrics. Its rule *directory* is the checked link
-        # farm above, so a malformed rule file cannot reach the service.
+        # The metrics instance; vmalert-logs follows. Its rule *directory* is
+        # the checked link farm above, so a malformed rule file cannot reach
+        # the service.
         #
         # `-remoteWrite.url` points back at VictoriaMetrics: it is how alert
         # state and recording-rule results become queryable series, which is
@@ -991,6 +1013,64 @@
               # state, and a rule that needs more history is a recording rule.
               "-memory.allowedPercent=40"
             ]);
+          };
+        };
+
+        # ── vmalert-logs: the same, for `logs` rules (BOX-335) ─────────
+        #
+        # A second instance rather than a second datasource on the first:
+        # vmalert takes one `-datasource.url`, and the two rule languages must
+        # never share a rule directory. Everything else — user, notifier,
+        # remote-write of alert state, external URL — matches the metrics
+        # instance, so a log alert is routed and shown exactly like any other.
+        #
+        # Only when some host declares a `logs` ruleset: a vmalert with nothing
+        # to evaluate is a unit that looks like coverage and provides none.
+        systemd.services.vmalert-logs = lib.mkIf (logRules != { }) {
+          description = "vmalert — evaluate LogsQL alerting rules against VictoriaLogs";
+          wantedBy = [ "multi-user.target" ];
+          after = [
+            "victorialogs.service"
+            "alertmanager.service"
+          ];
+          wants = [
+            "victorialogs.service"
+            "alertmanager.service"
+          ];
+          # As for `vmalert`: puts the `-dryRun` derivation in the build closure.
+          preStart = ''
+            echo "validated rules: ${logRuleCheck}"
+          '';
+          path = [ logRuleCheck ];
+          serviceConfig = {
+            Type = "simple";
+            User = "vmalert";
+            Group = "vmalert";
+            DynamicUser = false;
+            Restart = "always";
+            RestartSec = 5;
+            ExecStart = lib.escapeShellArgs (
+              [
+                "${pkgs.victoriametrics}/bin/vmalert"
+                "-rule=${logRuleDir}/*.yaml"
+              ]
+              ++ logsDatasourceArgs
+              ++ [
+                "-remoteWrite.url=http://127.0.0.1:${toString config.my.observabilityIngestPort}"
+                "-notifier.url=http://127.0.0.1:${toString config.my.observabilityAlertmanagerPort}"
+                "-evaluationInterval=1m"
+                # vmalert evaluates at `now - evalDelay`, aligned down to the
+                # interval. The 30s default compensates for VictoriaMetrics'
+                # ingest delay, which VictoriaLogs does not have (upstream's
+                # vmalert-for-VictoriaLogs page says to cut it to seconds).
+                # Measured on calamansi: with 30s an event can be missed by the
+                # first evaluation after it arrives.
+                "-rule.evalDelay=5s"
+                "-httpListenAddr=127.0.0.1:${toString vmalertLogsPort}"
+                "-external.url=https://${config.my.accessTailnetName}.${config.my.observabilityTailnetDomain}"
+                "-memory.allowedPercent=20"
+              ]
+            );
           };
         };
 

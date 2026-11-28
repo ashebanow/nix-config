@@ -677,6 +677,93 @@ let
   ];
   allAlertNames = builtins.concatMap alertNamesIn committedRuleFiles;
 
+  # ── BOX-335: network-device syslog ──────────────────────────────────
+  #
+  # The UniFi gateway and storage2 cannot run an agent, so they send CEF over
+  # syslog to a receiver on the observability host. Everything here is read
+  # from the committed calamansi, because that receiver and its firewall rule
+  # exist nowhere else.
+  #
+  # The device addresses are **literals**, from docs/network.md and the probe
+  # recorded in the syslog module: a test that read them from
+  # `my.observabilitySyslogSources` would agree with any typo in it.
+  syslogPort = 514;
+  syslogGatewaySource = "10.40.0.1";
+  syslogStorage2Source = "10.40.0.59";
+
+  vlagentCfg = hostCfg.services.vlagent;
+  vlagentArgs = vlagentCfg.extraArgs;
+
+  # Every firewall line that mentions the syslog port, and the sources the
+  # UDP ones accept. "Closed to every other source" is then: the accepted set
+  # is exactly the two devices, no line opens it without `-s`, and no generic
+  # port option opens it to everyone.
+  firewallLines = builtins.filter builtins.isString (
+    builtins.split "\n" hostCfg.networking.firewall.extraCommands
+  );
+  syslogFirewallLines = builtins.filter (
+    l: lib.hasInfix "--dport ${toString syslogPort} " l
+  ) firewallLines;
+  syslogAcceptedSources = lib.sort (a: b: a < b) (
+    map (l: builtins.head (builtins.match ".*-p udp -s ([^ ]+) .*-j nixos-fw-accept.*" l)) (
+      builtins.filter (
+        l: builtins.match ".*-p udp -s ([^ ]+) .*-j nixos-fw-accept.*" l != null
+      ) syslogFirewallLines
+    )
+  );
+  # The fail-closed guard, exercised: an enabled receiver with no sources (and
+  # one with a CIDR) must be an eval-time assertion failure, not a quiet "no
+  # logs". Read from `config.assertions` so nothing is built.
+  failedAssertionsWith =
+    module:
+    map (a: a.message) (
+      builtins.filter (a: !a.assertion) (
+        (flake.nixosConfigurations.calamansi.extendModules { modules = [ module ]; }).config.assertions
+      )
+    );
+  syslogNoSourcesFailures = failedAssertionsWith {
+    config.my.observabilitySyslogSources = lib.mkForce [ ];
+  };
+  syslogCidrFailures = failedAssertionsWith {
+    config.my.observabilitySyslogSources = lib.mkForce [ "10.40.0.0/24" ];
+  };
+
+  # The `logs` rulesets, rendered with the same helper the host uses, and the
+  # second vmalert that must load them.
+  committedLogRuleEntries = obsHelper.mkRuleFiles (
+    obsHelper.rulesetsOfType "logs" (
+      lib.concatMapAttrs (
+        hostName: host:
+        lib.mapAttrs' (
+          name: ruleset: lib.nameValuePair "${hostName}-${name}" ruleset
+        ) host.config.my.observability.rules
+      ) (lib.filterAttrs (_: host: host.config.my.observabilityAgent or false) flake.nixosConfigurations)
+    )
+  );
+  committedLogRuleFiles = map (f: f.name) committedLogRuleEntries;
+  vmalertLogs = hostCfg.systemd.services.vmalert-logs or null;
+  vmalertLogsExecStart = if vmalertLogs == null then "" else vmalertLogs.serviceConfig.ExecStart;
+  syslogRulesText = builtins.readFile ../../modules/features/observability-syslog.rules.yaml;
+  syslogAlertNames = map builtins.head (
+    builtins.filter (m: builtins.isList m && m != [ ]) (
+      map (line: builtins.match "[ ]*- alert: (.*)" line) (
+        builtins.filter builtins.isString (builtins.split "\n" syslogRulesText)
+      )
+    )
+  );
+
+  syslogOpenToAll =
+    let
+      fw = hostCfg.networking.firewall;
+      inRange = r: r.from <= syslogPort && syslogPort <= r.to;
+    in
+    builtins.elem syslogPort fw.allowedUDPPorts
+    || lib.any inRange fw.allowedUDPPortRanges
+    || lib.any (
+      i:
+      builtins.elem syslogPort (i.allowedUDPPorts or [ ])
+      || lib.any inRange (i.allowedUDPPortRanges or [ ])
+    ) (builtins.attrValues fw.interfaces);
 
   # ── Assertions ──────────────────────────────────────────────────────
   #
@@ -1482,6 +1569,127 @@ let
       assertion = lib.all (n: builtins.elem n allAlertNames) overviewAlertBoundNames;
       message = "A rule the Overview's status panels mirror (${lib.concatStringsSep ", " overviewAlertBoundNames}) is not among the committed alert names. Either a rule was renamed and the dashboard kept the old shape, or the panel was written against something that never existed.";
     }
+
+    # ── BOX-335: the receiver ───────────────────────────────────────
+
+    {
+      assertion = vlagentCfg.enable;
+      message = "calamansi runs no vlagent, so nothing receives the gateway's and storage2's syslog (BOX-335).";
+    }
+    {
+      assertion = builtins.elem "-syslog.listenAddr.udp=:${toString syslogPort}" vlagentArgs;
+      message = "vlagent does not listen for syslog on UDP ${toString syslogPort} on every interface. Both devices send there, and nothing else is configured on them.";
+    }
+    {
+      # Without the sender's address the only per-device field is the syslog
+      # header's hostname, which each device fills in its own way (or not at
+      # all). `remote_ip` is what makes "searchable by device" a fact.
+      assertion = builtins.elem "-syslog.useRemoteIP.udp" vlagentArgs;
+      message = "vlagent does not record the sender's address (`-syslog.useRemoteIP.udp`), so gateway and storage2 events cannot be told apart reliably.";
+    }
+    {
+      # BOX-314: UniFi's CEF timestamps are local time with no zone. Parsed as
+      # anything else, events land hours away from the window WanFailover reads.
+      assertion = builtins.elem "-syslog.useLocalTimestamp.udp" vlagentArgs;
+      message = "vlagent trusts the devices' own syslog timestamps. UniFi sends zone-less local time, which puts events outside the WanFailover window.";
+    }
+    {
+      assertion =
+        vlagentCfg.remoteWrite.url
+        == "http://127.0.0.1:${toString hostCfg.my.observabilityLogsPort}/insert/native";
+      message = "vlagent does not forward to this host's VictoriaLogs at /insert/native, so received syslog goes nowhere.";
+    }
+    {
+      # vlagent's HTTP side serves /metrics and its own ingest API; the LAN has
+      # no business with either.
+      assertion =
+        lib.any (a: lib.hasPrefix "-httpListenAddr=127.0.0.1:" a) vlagentArgs && !vlagentCfg.openFirewall;
+      message = "vlagent's HTTP listener is not loopback-only (or the module opened its firewall port).";
+    }
+    {
+      # services.vlagent runs under DynamicUser, which cannot bind below 1024
+      # without exactly this grant.
+      assertion = builtins.elem "CAP_NET_BIND_SERVICE" (
+        lib.toList (hostCfg.systemd.services.vlagent.serviceConfig.AmbientCapabilities or [ ])
+      );
+      message = "vlagent is not granted CAP_NET_BIND_SERVICE, so it cannot bind UDP ${toString syslogPort} and dies at startup.";
+    }
+
+    # ── BOX-335: UDP 514 is closed to every other source ────────────
+
+    {
+      assertion =
+        syslogAcceptedSources == [
+          syslogGatewaySource
+          syslogStorage2Source
+        ];
+      message = "UDP ${toString syslogPort} is not accepted from exactly the gateway (${syslogGatewaySource}) and storage2 (${syslogStorage2Source}); see result.syslogAcceptedSources.";
+    }
+    {
+      # Every rule naming the port is one of the per-source accepts above; a
+      # line without `-s` would open it to the whole LAN.
+      assertion = builtins.length syslogFirewallLines == builtins.length syslogAcceptedSources;
+      message = "A firewall rule mentions UDP ${toString syslogPort} without being a per-source accept for one of the two devices.";
+    }
+    {
+      assertion = !syslogOpenToAll;
+      message = "UDP ${toString syslogPort} is in an allowedUDPPorts/allowedUDPPortRanges option, which opens it to every source.";
+    }
+    {
+      assertion = lib.any (
+        m: lib.hasInfix "observabilitySyslogSources is empty" m
+      ) syslogNoSourcesFailures;
+      message = "Enabling my.observabilitySyslog with no sources does not fail evaluation, so a receiver that admits nobody would deploy silently.";
+    }
+    {
+      assertion = lib.any (m: lib.hasInfix "is a CIDR" m) syslogCidrFailures;
+      message = "A CIDR in my.observabilitySyslogSources does not fail evaluation, so the per-device rule could silently widen to a subnet.";
+    }
+
+    # ── BOX-335: WAN failover, evaluated against the log store ──────
+
+    {
+      assertion = committedLogRuleFiles == [ "calamansi-syslog.0.yaml" ];
+      message = "The gathered `logs` rulesets are not exactly calamansi's syslog rules (calamansi-syslog.0.yaml). If a feature just added log rules, name its file here.";
+    }
+    {
+      assertion =
+        builtins.elem "WanFailover" syslogAlertNames && lib.hasInfix "severity: warning" syslogRulesText;
+      message = "No WanFailover alert at BOX-320's `warning` severity in observability-syslog.rules.yaml.";
+    }
+    {
+      # LogsQL is not MetricsQL: a log rule in the metrics vmalert fails every
+      # evaluation, silently. It needs its own instance on the log store.
+      assertion = vmalertLogs != null && lib.hasInfix "vmalert-rules-logs" (ruleDirOf vmalertLogs);
+      message = "No vmalert-logs unit loads the rendered `logs` rule farm, so WanFailover is never evaluated.";
+    }
+    {
+      assertion =
+        lib.hasInfix "-datasource.url=http://127.0.0.1:${toString hostCfg.my.observabilityLogsPort}" vmalertLogsExecStart
+        && lib.hasInfix "-rule.defaultRuleType=vlogs" vmalertLogsExecStart;
+      message = "vmalert-logs does not query VictoriaLogs with LogsQL (-datasource.url on the logs port, -rule.defaultRuleType=vlogs).";
+    }
+    {
+      assertion = lib.hasInfix "-notifier.url=http://127.0.0.1:${toString hostCfg.my.observabilityAlertmanagerPort}" vmalertLogsExecStart;
+      message = "vmalert-logs does not notify this host's Alertmanager, so a firing WanFailover reaches nobody.";
+    }
+    {
+      # Measured with a replayed event: at vmalert's 30s default an event can
+      # fall after the first evaluation's window and wait a whole interval.
+      assertion = lib.hasInfix "-rule.evalDelay=5s" vmalertLogsExecStart;
+      message = "vmalert-logs uses vmalert's default 30s -rule.evalDelay, tuned for VictoriaMetrics' ingest delay; VictoriaLogs has none.";
+    }
+    {
+      assertion = !lib.hasInfix "vmalert-rules-logs" committedRuleDir;
+      message = "The metrics vmalert loads the logs rule farm; it would evaluate LogsQL as MetricsQL and fail every iteration.";
+    }
+    {
+      # Both new processes are watched by this host's own agent: a dead
+      # receiver or a dead log vmalert is otherwise indistinguishable from a
+      # quiet network.
+      assertion = builtins.elem "vlagent" jobNames && builtins.elem "vmalert-logs" jobNames;
+      message = "calamansi's agent does not scrape vlagent and vmalert-logs, so a dead receiver or log-rule evaluator is invisible.";
+    }
   ];
 
   failures = map (a: a.message) (builtins.filter (a: !a.assertion) assertions);
@@ -1581,6 +1789,14 @@ let
     bifrostDashboardUid = bifrostDashboard.uid or null;
     bifrostDashboardPanels = builtins.length (bifrostDashboard.panels or [ ]);
     bifrostRuleFile = bifrostAlertsInGathered;
+
+    # ── BOX-335 output: syslog ──
+    syslogVlagentArgs = vlagentArgs;
+    syslogFirewallLines = syslogFirewallLines;
+    syslogAcceptedSources = syslogAcceptedSources;
+    committedLogRuleFiles = committedLogRuleFiles;
+    syslogAlertNames = syslogAlertNames;
+    vmalertLogsExecStart = vmalertLogsExecStart;
 
     # ── The gate ──
     # Printed too, so a reader of the JSON sees the result without checking the

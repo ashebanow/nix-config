@@ -472,6 +472,39 @@
         here.
       '';
     };
+    observabilitySyslog = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        The observability host receives **CEF syslog** on UDP 514 from network
+        devices that cannot run an agent — the UniFi gateway and storage2
+        (BOX-335) — and alerts on a WAN failover.
+
+        Set on the observability host and nowhere else (asserted). The receiver
+        is `vlagent`, not VictoriaLogs' own syslog listener; the reasons are in
+        `modules/features/observability-syslog.nix`.
+      '';
+    };
+    observabilitySyslogSources = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = lib.literalExpression ''[ "10.40.0.1" "10.40.0.59" ]'';
+      description = ''
+        Single IP addresses allowed to send syslog to UDP 514: the UniFi
+        gateway and storage2 (see `docs/network.md`). No CIDRs (asserted).
+
+        Deliberately not `observabilityHostAllowedSources`: that list opens the
+        TCP *ingest* ports to agent hosts, and the devices must not reach those,
+        nor an agent host this one.
+
+        Write the address the packets actually **arrive from**, which for a
+        router is the address of the interface facing this host — the gateway
+        reaches calamansi as `10.40.0.1`, not by its `10.40.60.1` workstation-side
+        address. A wrong entry fails silently (the rule matches nothing), so the
+        module asserts the list is non-empty and the on-host check is a
+        `tcpdump -ni any udp port 514`.
+      '';
+    };
     observabilityHostAllowedSources = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
