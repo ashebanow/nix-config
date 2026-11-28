@@ -914,7 +914,7 @@ let
     in
     pkgs.runCommand "archive-rules-unittest" {
       nativeBuildInputs = [
-        pkgs.victoriametrics
+        hostCfg.services.victoriametrics.package
         pkgs.yq-go
       ];
     } ''
