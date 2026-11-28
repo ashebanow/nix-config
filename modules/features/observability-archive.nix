@@ -11,7 +11,8 @@
 #   metrics      a weekly `vmbackup` of VictoriaMetrics into
 #                `<archive>/vmbackup`, and its freshness check (kind=metrics)
 #
-# BOX-337 plugs in by writing under `<archive>/logs` from a unit with
+# BOX-337 (observability-log-archive.nix) plugs in by writing under
+# `<archive>/logs` from a unit with
 # `RequiresMountsFor` + `WorkingDirectory` on the archive path (as below),
 # recording success with `obs.recordArchiveSuccess "logs"`, and declaring
 # `obs.archiveFreshnessCheck { kind = "logs"; maxAgeSeconds = 2 * 86400; }`.

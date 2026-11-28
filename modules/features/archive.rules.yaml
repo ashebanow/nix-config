@@ -27,4 +27,4 @@ groups:
           severity: warning
         annotations:
           summary: '{{ $labels.instance }}: {{ $labels.kind }} archive is stale'
-          description: 'No successful {{ $labels.kind }} write to the storage2 archive within its allowed age. Check the job (`systemctl list-timers` and `journalctl -u observability-metrics-backup` for metrics) and the share (`journalctl -u mnt-archive.mount`) on {{ $labels.instance }}.'
+          description: 'No successful {{ $labels.kind }} write to the storage2 archive within its allowed age. Check the job (`systemctl list-timers` and `journalctl -u observability-metrics-backup` for metrics, `-u observability-log-archive` for logs) and the share (`journalctl -u mnt-archive.mount`) on {{ $labels.instance }}.'

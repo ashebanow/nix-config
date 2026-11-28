@@ -528,6 +528,27 @@
         `ArchiveOrBackupStale` fires; change both if this stops being weekly.
       '';
     };
+    observabilityLogArchiveSchedule = lib.mkOption {
+      type = lib.types.str;
+      default = "*-*-* 01:30:00 UTC";
+      description = ''
+        `OnCalendar=` for the daily log export (BOX-337). Day-files are UTC
+        days, so the default runs 90 minutes after a UTC day closes, leaving
+        the agents' journal uploads time to land. The timer is `Persistent`,
+        and each run also exports any missing day of the past week, so a run
+        missed while the host was off is caught up at the next boot. The
+        freshness check allows 2 days before `ArchiveOrBackupStale` fires.
+      '';
+    };
+    observabilityLogArchiveRetentionDays = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1096;
+      description = ''
+        How long log day-files are kept on the archive share: BOX-319's three
+        years, plus a leap day. Each export run deletes day-files older than
+        this (by the date in their path, not their mtime).
+      '';
+    };
     observabilityHostAllowedSources = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -572,10 +593,9 @@
     # cannot cycle; the cost is that changing a lumquat feature's rule means
     # redeploying calamansi.
     #
-    # `scrapeTargets`, `dashboards` and `rules` are consumed (BOX-326, BOX-329);
-    # `textfileChecks` (BOX-332) and `redactions` (BOX-337) are declared with
-    # their real types so those tickets extend this set rather than reshape it.
-    # Setting one of those two is inert today.
+    # `scrapeTargets`, `dashboards` and `rules` are consumed (BOX-326, BOX-329),
+    # `textfileChecks` by the agent (BOX-332) and `redactions` by the daily
+    # log export (BOX-337).
     #
     # Note what is NOT in this collection and never will be: a log source.
     # BOX-330 ships every agent host's whole journal (container logs included)
@@ -885,16 +905,23 @@
             default = { };
             description = ''
               Patterns to strip from log lines before they reach the archive:
-              the daily export applies them so a secret that was logged by
-              accident does not land in long-term off-host storage.
+              the daily export (BOX-337) applies them so a secret that was
+              logged by accident does not land in long-term off-host storage.
 
               A feature declares the patterns only it knows about (a bearer
               token shape, an API key format); the export job carries a
-              generic list of its own.
+              generic list of its own
+              (`modules/features/observability-log-archive.nix`). The
+              observability host gathers every agent host's entries at build
+              time, as `<host>-<name>`, so changing one means redeploying
+              calamansi.
 
-              **Not implemented yet (BOX-337 adds the archive export).**
-              Declared with its final type so BOX-337 adds a reader, not a
-              reshape.
+              Patterns are **Python `re`** syntax, run over every string value
+              of each exported log (decoded JSON, so no JSON escaping to
+              worry about). A match becomes `[REDACTED]`; if the pattern has a
+              named group `secret`, only that group is replaced:
+              `(?i)x-api-key: (?P<secret>\S+)`. A pattern that does not compile
+              fails the build.
             '';
             type = lib.types.attrsOf (
               lib.types.submodule {
