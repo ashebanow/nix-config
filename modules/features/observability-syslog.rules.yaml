@@ -1,0 +1,57 @@
+# Network-device syslog rules: the UniFi gateway's WAN failover (BOX-335).
+#
+# Native vmalert YAML (BOX-320), declared with `type = "logs"` by
+# observability-syslog.nix, so the observability host loads it into the
+# **vmalert-logs** instance, which queries VictoriaLogs with LogsQL. It must
+# never reach the metrics vmalert: LogsQL there fails every evaluation.
+#
+# vmalert 1.154.1, checked by `-dryRun` at build time:
+#   - `type: vlogs` goes on the **group**; inside a rule it is rejected.
+#   - a vlogs `expr` must end in a `| stats` pipe; the alert is the stats row.
+#
+# ## Threshold
+#
+# BOX-320's table: "WAN failover | gateway syslog reports a WAN failover event
+# | warning". One event is enough, so the filter is `> 0`. No `for:` — the
+# event has already happened when we see it.
+#
+# The 15-minute window is not a threshold. It only has to be wider than the
+# evaluation interval plus ingest lag so that one missed evaluation cannot lose
+# an event; the cost of a wide window is that the alert stays active for 15
+# minutes, and Alertmanager's warning route (12 h repeat) decides how often a
+# human hears about it.
+#
+# ## What is matched — a prediction until a real event is seen
+#
+# BOX-314's one observed gateway line:
+#
+#   CEF:0|Ubiquiti|UniFi Network|9.3.33|544|Admin Accessed UniFi Network|1|…
+#
+# so `cef.device_product` is "UniFi Network" and `cef.name` is human text. The
+# Network UI's category is "Internet: Outage and Failover", exported in the
+# `UNIFIcategory`/`UNIFIsubCategory` extension keys. Which field carries
+# "failover" on a real event has not been observed, so the rule matches either.
+# Structured fields rather than `_msg`, so "no failover occurred" or a settings
+# page being viewed does not fire it. Once a real event exists:
+#
+#   curl -s localhost:9428/select/logsql/query \
+#     -d 'query=remote_ip:=10.40.0.1 cef.extension.UNIFIcategory:Internet' -d limit=20
+#
+# and narrow the expression to what the device actually sends.
+groups:
+  - name: wan-failover
+    type: vlogs
+    interval: 1m
+    rules:
+      - alert: WanFailover
+        expr: |
+          _time:15m
+          cef.device_product:="UniFi Network"
+          (cef.name:~"(?i)failover" OR cef.extension.UNIFIsubCategory:~"(?i)failover")
+          | stats count() as failover_events
+          | filter failover_events:>0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The UniFi gateway reported a WAN failover'
+          description: 'The gateway logged {{ $value }} failover event(s) in the last 15 minutes. Check which WAN link dropped and whether it recovered. The lines are in VictoriaLogs: filter by cef.device_product:="UniFi Network" and cef.extension.UNIFIcategory:Internet (UniFi sends from its Cloud Key, so remote_ip is not the gateway).'

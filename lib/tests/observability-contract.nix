@@ -2,7 +2,9 @@
 # BOX-327 (a remote agent, GPU telemetry, the Host detail dashboard), BOX-330
 # (journal shipping and the log store), BOX-329 (rules and the alerting path),
 # BOX-331 (container metrics, llama.cpp scrape targets, rules, dashboards) and
-# BOX-332 (textfile checks and the bifrost dashboard).
+# BOX-332 (textfile checks and the bifrost dashboard), BOX-336 (the archive
+# share, the weekly metrics backup and the generic archive-stale rule) and
+# BOX-337 (the daily redacted log export, run against a scratch VictoriaLogs).
 #
 # The seam this ticket establishes is "a feature module declares a source and
 # the machine's machinery picks it up". That is exactly what BOX-331
@@ -290,6 +292,7 @@ let
     calamansi = flake.nixosConfigurations.calamansi.extendModules {
       modules = [
         { config.my.storage2 = lib.mkForce false; }
+        { config.my.observabilityArchive = lib.mkForce false; }
         { config.my.observabilityGatheredHosts = { }; }
       ];
     };
@@ -677,6 +680,535 @@ let
   ];
   allAlertNames = builtins.concatMap alertNamesIn committedRuleFiles;
 
+  # ── BOX-335: network-device syslog ──────────────────────────────────
+  #
+  # The UniFi gateway and storage2 cannot run an agent, so they send CEF over
+  # syslog to a receiver on the observability host. Everything here is read
+  # from the committed calamansi, because that receiver and its firewall rule
+  # exist nowhere else.
+  #
+  # The device addresses are **literals**, from docs/network.md and the probe
+  # recorded in the syslog module: a test that read them from
+  # `my.observabilitySyslogSources` would agree with any typo in it.
+  syslogPort = 514;
+  syslogUnifiSource = "10.40.0.234";
+  syslogStorage2Source = "10.40.0.59";
+
+  vlagentCfg = hostCfg.services.vlagent;
+  vlagentArgs = vlagentCfg.extraArgs;
+
+  # Every firewall line that mentions the syslog port, and the sources the
+  # UDP ones accept. "Closed to every other source" is then: the accepted set
+  # is exactly the two devices, no line opens it without `-s`, and no generic
+  # port option opens it to everyone.
+  firewallLines = builtins.filter builtins.isString (
+    builtins.split "\n" hostCfg.networking.firewall.extraCommands
+  );
+  syslogFirewallLines = builtins.filter (
+    l: lib.hasInfix "--dport ${toString syslogPort} " l
+  ) firewallLines;
+  syslogAcceptedSources = lib.sort (a: b: a < b) (
+    map (l: builtins.head (builtins.match ".*-p udp -s ([^ ]+) .*-j nixos-fw-accept.*" l)) (
+      builtins.filter (
+        l: builtins.match ".*-p udp -s ([^ ]+) .*-j nixos-fw-accept.*" l != null
+      ) syslogFirewallLines
+    )
+  );
+  # Every interface the firewall trusts wholesale except loopback (on
+  # calamansi: tailscale0). NixOS appends a blanket `-i <iface> -j
+  # nixos-fw-accept` for each *before* `extraCommands`, so the per-source rules
+  # above never see that traffic: every tailnet node would reach UDP 514. Each
+  # must get a refuse rule *inserted* (`-I`) ahead of that accept, for IPv4 and
+  # IPv6 (`ip46tables`). Loopback stays open: the runbook's replay sends to
+  # 127.0.0.1:514.
+  syslogTrustedInterfaces = lib.remove "lo" hostCfg.networking.firewall.trustedInterfaces;
+  syslogRefusePattern = "ip46tables -w -I nixos-fw -i ([^ ]+) -p udp --dport ${toString syslogPort} -j nixos-fw-refuse";
+  syslogRefusedInterfaces = map (l: builtins.head (builtins.match syslogRefusePattern l)) (
+    builtins.filter (l: builtins.match syslogRefusePattern l != null) syslogFirewallLines
+  );
+  # The fail-closed guard, exercised: an enabled receiver with no sources (and
+  # one with a CIDR) must be an eval-time assertion failure, not a quiet "no
+  # logs". Read from `config.assertions` so nothing is built.
+  failedAssertionsWith =
+    module:
+    map (a: a.message) (
+      builtins.filter (a: !a.assertion) (
+        (flake.nixosConfigurations.calamansi.extendModules { modules = [ module ]; }).config.assertions
+      )
+    );
+  syslogNoSourcesFailures = failedAssertionsWith {
+    config.my.observabilitySyslogSources = lib.mkForce [ ];
+  };
+  syslogCidrFailures = failedAssertionsWith {
+    config.my.observabilitySyslogSources = lib.mkForce [ "10.40.0.0/24" ];
+  };
+
+  # The `logs` rulesets, rendered with the same helper the host uses, and the
+  # second vmalert that must load them.
+  committedLogRuleEntries = obsHelper.mkRuleFiles (
+    obsHelper.rulesetsOfType "logs" (
+      lib.concatMapAttrs (
+        hostName: host:
+        lib.mapAttrs' (
+          name: ruleset: lib.nameValuePair "${hostName}-${name}" ruleset
+        ) host.config.my.observability.rules
+      ) (lib.filterAttrs (_: host: host.config.my.observabilityAgent or false) flake.nixosConfigurations)
+    )
+  );
+  committedLogRuleFiles = map (f: f.name) committedLogRuleEntries;
+  vmalertLogs = hostCfg.systemd.services.vmalert-logs or null;
+  vmalertLogsExecStart = if vmalertLogs == null then "" else vmalertLogs.serviceConfig.ExecStart;
+  syslogRulesText = builtins.readFile ../../modules/features/observability-syslog.rules.yaml;
+  syslogAlertNames = map builtins.head (
+    builtins.filter (m: builtins.isList m && m != [ ]) (
+      map (line: builtins.match "[ ]*- alert: (.*)" line) (
+        builtins.filter builtins.isString (builtins.split "\n" syslogRulesText)
+      )
+    )
+  );
+
+  syslogOpenToAll =
+    let
+      fw = hostCfg.networking.firewall;
+      inRange = r: r.from <= syslogPort && syslogPort <= r.to;
+    in
+    builtins.elem syslogPort fw.allowedUDPPorts
+    || lib.any inRange fw.allowedUDPPortRanges
+    || lib.any (
+      i:
+      builtins.elem syslogPort (i.allowedUDPPorts or [ ])
+      || lib.any inRange (i.allowedUDPPortRanges or [ ])
+    ) (builtins.attrValues fw.interfaces);
+  # ── BOX-336: the archive share and the weekly metrics backup ────────
+  #
+  # Read from the committed calamansi: the mount, the backup unit and the
+  # freshness check are properties of the real deployment. The stale rule is
+  # exercised for behaviour, not just presence, by `archiveRuleTest` below.
+  archivePath = obsHelper.archivePath;
+  archiveMount = hostCfg.fileSystems.${archivePath} or null;
+  archiveMountOptions = if archiveMount == null then [ ] else archiveMount.options;
+  backupService = hostCfg.systemd.services.observability-metrics-backup or { };
+  backupExecStart = backupService.serviceConfig.ExecStart or "";
+  backupTimer = (hostCfg.systemd.timers.observability-metrics-backup or { }).timerConfig or { };
+  archiveMetricsCheck = hostCfg.systemd.services."textfile-check-archive-metrics" or { };
+  archiveMetricsScript = archiveMetricsCheck.script or "";
+  archiveRuleFiles = builtins.filter (n: lib.hasPrefix "calamansi-archive." n) committedRuleFiles;
+  archiveRuleNames = builtins.concatMap alertNamesIn archiveRuleFiles;
+
+  # The seam BOX-337 plugs into: a second archive job (the daily log export)
+  # declared the way that ticket will declare it, with nothing but the helper
+  # and the shared option. It must get its own check unit, publish its own
+  # `kind`, and need no rule of its own (the stale rule is generic over kind).
+  logArchiveConsumerModule = {
+    config.my.observability.textfileChecks.archive-logs = obsHelper.archiveFreshnessCheck {
+      kind = "logs";
+      maxAgeSeconds = 2 * 86400;
+    };
+  };
+  logArchiveCfg =
+    (flake.nixosConfigurations.calamansi.extendModules {
+      modules = [ logArchiveConsumerModule ];
+    }).config;
+  logArchiveScript = logArchiveCfg.systemd.services."textfile-check-archive-logs".script or "";
+
+  # With the archive flag off, nothing about the share may exist: a mount unit
+  # for a NAS a host never uses is a boot-time network dependency for nothing.
+  archiveOffCfg =
+    (flake.nixosConfigurations.calamansi.extendModules {
+      modules = [ { config.my.observabilityArchive = lib.mkForce false; } ];
+    }).config;
+
+  # ── BOX-336: the stale rule, run ────────────────────────────────────
+  #
+  # `vmalert-tool unittest` against the committed rule file, built here (this
+  # eval already builds alertmanager.yml, so it runs on a Linux host anyway).
+  # Asserting the rule *fires* on a skipped backup is the acceptance criterion
+  # in the only form a build can check; the on-host version replays it live.
+  #
+  # The test supplies its own `archive_max_age_seconds`, which is the point:
+  # the rule compares each kind against the max age that kind publishes, so a
+  # weekly job and a daily job share one rule without either borrowing the
+  # other's threshold.
+  archiveRulesFile = ../../modules/features/archive.rules.yaml;
+  archiveRuleTest =
+    let
+      pkgs = flake.nixosConfigurations.calamansi.pkgs;
+      testFile = pkgs.writeText "archive-rules-test.yaml" (
+        builtins.toJSON {
+          rule_files = [ "rules.yaml" ];
+          evaluation_interval = "1m";
+          tests = [
+            {
+              interval = "1m";
+              input_series = [
+                # vmalert-tool's clock starts at 2000-01-01T00:00:00Z (946684800),
+                # not 0. Last success at that start, allowed age 1h: stale from 1h.
+                {
+                  series = ''archive_last_success_timestamp_seconds{kind="metrics",instance="calamansi"}'';
+                  values = "946684800+0x180";
+                }
+                {
+                  series = ''archive_max_age_seconds{kind="metrics",instance="calamansi"}'';
+                  values = "3600+0x180";
+                }
+                # Same stamp, but a 2-day allowance: must stay quiet throughout.
+                {
+                  series = ''archive_last_success_timestamp_seconds{kind="logs",instance="calamansi"}'';
+                  values = "946684800+0x180";
+                }
+                {
+                  series = ''archive_max_age_seconds{kind="logs",instance="calamansi"}'';
+                  values = "172800+0x180";
+                }
+                # Never succeeded: a 0 stamp is the stalest state there is.
+                {
+                  series = ''archive_last_success_timestamp_seconds{kind="never",instance="calamansi"}'';
+                  values = "0+0x180";
+                }
+                {
+                  series = ''archive_max_age_seconds{kind="never",instance="calamansi"}'';
+                  values = "86400000+0x180";
+                }
+              ];
+              alert_rule_test = [
+                {
+                  eval_time = "30m";
+                  groupname = "archive-freshness";
+                  alertname = "ArchiveOrBackupStale";
+                  exp_alerts = [
+                    {
+                      exp_labels = {
+                        kind = "never";
+                        instance = "calamansi";
+                        severity = "warning";
+                      };
+                    }
+                  ];
+                }
+                {
+                  eval_time = "2h";
+                  groupname = "archive-freshness";
+                  alertname = "ArchiveOrBackupStale";
+                  exp_alerts = [
+                    {
+                      exp_labels = {
+                        kind = "metrics";
+                        instance = "calamansi";
+                        severity = "warning";
+                      };
+                    }
+                    {
+                      exp_labels = {
+                        kind = "never";
+                        instance = "calamansi";
+                        severity = "warning";
+                      };
+                    }
+                  ];
+                }
+              ];
+            }
+          ];
+        }
+      );
+    in
+    pkgs.runCommand "archive-rules-unittest" {
+      nativeBuildInputs = [
+        hostCfg.services.victoriametrics.package
+        pkgs.yq-go
+      ];
+    } ''
+      cd "$TMPDIR"
+      # The expression and labels are under test; annotations are prose that
+      # vmalert-tool would otherwise insist on matching verbatim.
+      yq 'del(.. | .annotations?)' ${archiveRulesFile} > rules.yaml
+      cp ${testFile} test.yaml
+      if vmalert-tool unittest --files test.yaml > log 2>&1; then
+        echo pass > $out
+      else
+        { echo fail; cat log; } > $out
+      fi
+    '';
+  archiveRuleTestResult = builtins.readFile archiveRuleTest;
+
+  # ── BOX-337: the daily redacted log archive ─────────────────────────
+  #
+  # Wiring is read from the committed calamansi, like BOX-336's. Behaviour is
+  # tested end to end by `logExportTest` below.
+  logArchiveService = hostCfg.systemd.services.observability-log-archive or { };
+  logArchiveEnv = logArchiveService.environment or { };
+  logArchiveTimer = (hostCfg.systemd.timers.observability-log-archive or { }).timerConfig or { };
+  archiveLogsCheckScript = hostCfg.systemd.services."textfile-check-archive-logs".script or "";
+  logArchivePostScript =
+    let
+      post = logArchiveService.serviceConfig.ExecStartPost or null;
+    in
+    if post == null then "" else builtins.readFile post;
+
+  # The gather half of "built-in patterns plus feature-declared redactions":
+  # a pattern declared on lumquat (an agent host) must reach calamansi's export.
+  # Same `my.observabilityGatheredHosts` hook as the rules gather above.
+  plantedFeaturePattern = "zz-planted-[0-9]{6}";
+  lumquatWithRedaction = flake.nixosConfigurations.lumquat.extendModules {
+    modules = [
+      { config.my.observability.redactions.planted-feature.patterns = [ plantedFeaturePattern ]; }
+    ];
+  };
+  redactionGatherCfg =
+    (flake.nixosConfigurations.calamansi.extendModules {
+      modules = [
+        {
+          config.my.observabilityGatheredHosts = {
+            calamansi = flake.nixosConfigurations.calamansi;
+            lumquat = lumquatWithRedaction;
+          };
+        }
+      ];
+    }).config;
+  gatheredExportService = redactionGatherCfg.systemd.services.observability-log-archive or { };
+  gatheredExportEnv = gatheredExportService.environment or { };
+  gatheredExportExecStart = gatheredExportService.serviceConfig.ExecStart or "";
+
+  # ── BOX-337: the export, run ────────────────────────────────────────
+  #
+  # The acceptance criterion "a planted secret-shaped string does not appear in
+  # the exported file", as a build: a scratch VictoriaLogs (the host's own
+  # package) is loaded with log lines carrying planted secrets, then the
+  # export unit's *own* ExecStart runs against it with the unit's *own*
+  # environment (redactions file, retention), only the URL and the archive
+  # directory pointed at scratch. What it writes is then read back.
+  #
+  # The planted strings are literals here, not derived from the pattern list,
+  # so a pattern that stops matching fails this rather than agreeing with it.
+  # Each line carries non-secret context beside its secret; that context must
+  # survive, or "redaction" could be a job that writes nothing.
+  #
+  # Day placeholders (@Y@ yesterday, @B@ the day before, @T@ today, UTC) are
+  # filled in at build time: VictoriaLogs only accepts recent-enough data.
+  plantedSecrets = [
+    "hunter2-planted-A1"
+    "plantedBearerToken0123456789"
+    "planted-json-key-77"
+    "PLANTEDplantedPLANTED0123"
+    "ghp_PLANTED0123456789abcdefABCDEF0123"
+    "planted-url-pass"
+    "eyJzdWIiOiJwbGFudGVkIn0"
+    "AKIAPLANTED000000001"
+    "kPLANTED0123-PLANTEDsecret456"
+    "b3BlbnNzaC1rZXktdjEAAAAAplanted"
+    "zz-planted-424242"
+    "planted-binary-pw"
+  ];
+  # Context that must survive, as `jq` would print `._msg` or a field.
+  survivingContext = [
+    "password=[REDACTED] user=alice"
+    "Authorization: Bearer [REDACTED]"
+    ''"model": "qwen"''
+    "using key [REDACTED] for upstream"
+    "connect postgres://app:[REDACTED]@db1:5432/app failed"
+    "-----BEGIN OPENSSH PRIVATE KEY-----[REDACTED]-----END OPENSSH PRIVATE KEY-----"
+    "feature token [REDACTED] seen"
+  ];
+  plantedLogLines = [
+    { _time = "@Y@T12:00:00Z"; _msg = "login ok password=hunter2-planted-A1 user=alice"; host = "lumquat"; }
+    {
+      _time = "@Y@T12:00:01Z";
+      _msg = "GET /v1/models";
+      http_header = "Authorization: Bearer plantedBearerToken0123456789";
+      host = "lumquat";
+    }
+    {
+      _time = "@Y@T12:00:02Z";
+      _msg = ''client config {"api_key": "planted-json-key-77", "model": "qwen"}'';
+      host = "lumquat";
+    }
+    { _time = "@Y@T12:00:03Z"; _msg = "using key sk-ant-api03-PLANTEDplantedPLANTED0123 for upstream"; host = "lumquat"; }
+    { _time = "@Y@T12:00:04Z"; _msg = "clone with ghp_PLANTED0123456789abcdefABCDEF0123"; host = "calamansi"; }
+    { _time = "@Y@T12:00:05Z"; _msg = "connect postgres://app:planted-url-pass@db1:5432/app failed"; host = "calamansi"; }
+    {
+      _time = "@Y@T12:00:06Z";
+      _msg = "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwbGFudGVkIn0.c2lnbmF0dXJlcGxhbnRlZA ok";
+      host = "calamansi";
+    }
+    { _time = "@Y@T12:00:07Z"; _msg = "aws AKIAPLANTED000000001 in env"; host = "calamansi"; }
+    { _time = "@Y@T12:00:08Z"; _msg = "tailscale up --authkey=tskey-auth-kPLANTED0123-PLANTEDsecret456"; host = "calamansi"; }
+    {
+      _time = "@Y@T12:00:09Z";
+      _msg = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAAplanted\n-----END OPENSSH PRIVATE KEY-----";
+      host = "calamansi";
+    }
+    { _time = "@Y@T12:00:10Z"; _msg = "feature token zz-planted-424242 seen"; host = "lumquat"; }
+    { _time = "@Y@T23:59:59Z"; _msg = "last of yesterday"; host = "lumquat"; }
+    { _time = "@B@T08:00:00Z"; _msg = "from the day before"; host = "lumquat"; }
+    { _time = "@T@T00:00:00Z"; _msg = "first of today"; host = "lumquat"; }
+  ];
+  # Lines dated yesterday: all but the day-before and today lines, plus the
+  # non-UTF-8 line the test script adds itself.
+  plantedYesterdayCount = builtins.length plantedLogLines - 2 + 1;
+  # The unit's catch-up window, read from its environment. Every day in it
+  # gets a line in the scratch store; the test then widens it by one empty day.
+  catchUpDays = lib.toInt (gatheredExportEnv.LOG_ARCHIVE_CATCH_UP_DAYS or "7");
+  # The planted lines, the non-UTF-8 one, and one filler for each of days
+  # 3..catchUpDays.
+  ingestedCount = builtins.length plantedLogLines + 1 + (catchUpDays - 2);
+
+  logExportTest =
+    let
+      pkgs = flake.nixosConfigurations.calamansi.pkgs;
+      fixture = pkgs.writeText "planted-logs.jsonl" (
+        lib.concatMapStrings (l: builtins.toJSON l + "\n") plantedLogLines
+      );
+      secretsFile = pkgs.writeText "planted-secrets.txt" (lib.concatLines plantedSecrets);
+      contextFile = pkgs.writeText "surviving-context.txt" (lib.concatLines survivingContext);
+      # The unit's own LOG_ARCHIVE_* environment, with the URL and (below)
+      # the directory pointed at scratch. Not its PATH: the script has its own.
+      exports = lib.concatStrings (
+        lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg (toString v)}\n") (
+          lib.filterAttrs (k: _: lib.hasPrefix "LOG_ARCHIVE_" k) gatheredExportEnv
+          // {
+            LOG_ARCHIVE_URL = "http://127.0.0.1:19428";
+          }
+        )
+      );
+    in
+    pkgs.runCommand "log-archive-export-test"
+      {
+        nativeBuildInputs = [
+          hostCfg.services.victorialogs.package
+          pkgs.curl
+          pkgs.jq
+          pkgs.zstd
+        ];
+      }
+      ''
+        set -uo pipefail
+        cd "$TMPDIR"
+        results=$TMPDIR/results
+        : > "$results"
+        check() { # name, command...
+          local name=$1; shift
+          if "$@" >>"$TMPDIR/check.log" 2>&1; then echo "ok   $name" >> "$results"; else echo "FAIL $name" >> "$results"; fi
+        }
+
+        victoria-logs -storageDataPath="$TMPDIR/vl" -httpListenAddr=127.0.0.1:19428 \
+          -retentionPeriod=100y > vl.log 2>&1 &
+        for _ in $(seq 1 100); do curl -sf http://127.0.0.1:19428/health >/dev/null && break; sleep 0.1; done
+
+        today=$(date -u +%F)
+        y=$(date -u -d "$today - 1 day" +%F)
+        b=$(date -u -d "$today - 2 days" +%F)
+        old=$(date -u -d "$today - 30 days" +%F)
+        dayfile() { echo "$LOG_ARCHIVE_DIR/''${1:0:4}/''${1:5:2}/''${1:8:2}.jsonl.zst"; }
+
+        sed -e "s/@Y@/$y/g" -e "s/@B@/$b/g" -e "s/@T@/$today/g" ${fixture} \
+          | curl -sS --fail -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
+              'http://127.0.0.1:19428/insert/jsonline?_stream_fields=host'
+        # A line that is not valid UTF-8 (a binary journal field; the live
+        # store has them): it must be exported, and redacted, not fail the run.
+        printf '{"_time":"%sT12:00:11Z","_msg":"binary \xfc byte password=planted-binary-pw","host":"lumquat"}\n' "$y" \
+          | curl -sS --fail -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
+              'http://127.0.0.1:19428/insert/jsonline?_stream_fields=host'
+
+        # One line on each remaining day of the catch-up window: a closed day
+        # with no logs is a failed export (below), so the plain runs need a
+        # store with no gaps, as a healthy host has.
+        for i in $(seq 3 ${toString catchUpDays}); do
+          printf '{"_time":"%sT06:00:00Z","_msg":"filler","host":"lumquat"}\n' "$(date -u -d "$today - $i days" +%F)"
+        done | curl -sS --fail -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
+          'http://127.0.0.1:19428/insert/jsonline?_stream_fields=host'
+
+        # Ingested rows become queryable a moment after the flush; wait for
+        # all of them so the export cannot race the store.
+        for _ in $(seq 1 100); do
+          curl -sS --fail -X POST http://127.0.0.1:19428/internal/force_flush
+          n=$(curl -sS http://127.0.0.1:19428/select/logsql/query \
+                --data-urlencode 'query=* | stats count() n' | jq -r '.n // 0')
+          [ "$n" = ${toString ingestedCount} ] && break
+          sleep 0.2
+        done
+        check "every planted line was ingested" test "$n" = ${toString ingestedCount}
+
+        ${exports}
+        export LOG_ARCHIVE_DIR="$TMPDIR/archive/logs"
+
+        # Pre-existing archive content: a day-file past retention, an
+        # unrelated file, and a day outside the catch-up window.
+        mkdir -p "$(dirname "$(dayfile 2020-01-01)")" "$(dirname "$(dayfile "$old")")"
+        echo stale | zstd -q > "$(dayfile 2020-01-01)"
+        echo keep > "$LOG_ARCHIVE_DIR/README.txt"
+        echo keep | zstd -q > "$(dayfile "$old")"
+
+        check "export run succeeds" ${gatheredExportExecStart}
+
+        yf=$(dayfile "$y"); bf=$(dayfile "$b")
+        zstdcat "$yf" > y.jsonl 2>/dev/null || : > y.jsonl
+        check "yesterday's day-file exists" test -s "$yf"
+        check "no day-file for today (not closed)" test ! -e "$(dayfile "$today")"
+        check "every exported line is JSON" jq -e . y.jsonl
+        # jq tolerates invalid UTF-8; DuckDB's read_json (the runbook's
+        # many-day reader) rejects the whole file on one bad byte.
+        check "every exported line is valid UTF-8" sh -c '! LC_ALL=C.UTF-8 grep -qaxv ".*" y.jsonl'
+        check "yesterday holds exactly yesterday's lines" \
+          test "$(jq -s 'length' y.jsonl)" = ${toString plantedYesterdayCount}
+        check "yesterday holds only yesterday's times" \
+          test "$(jq -r '._time[0:10]' y.jsonl | sort -u)" = "$y"
+        check "the day before is exported too (catch-up)" \
+          test "$(zstdcat "$bf" | jq -r ._msg)" = "from the day before"
+        while IFS= read -r secret; do
+          check "planted secret absent: $secret" bash -c '! grep -qF -- "$1" y.jsonl' _ "$secret"
+        done < ${secretsFile}
+        jq -r '.[]' y.jsonl > values.txt
+        while IFS= read -r ctx; do
+          check "context survives: $ctx" grep -qF -- "$ctx" values.txt
+        done < ${contextFile}
+
+        check "a day-file past retention is deleted" test ! -e "$(dayfile 2020-01-01)"
+        check "its emptied directories are removed" test ! -e "$LOG_ARCHIVE_DIR/2020"
+        check "a day-file within retention is kept" test -e "$(dayfile "$old")"
+        check "non-day-files are left alone" test -e "$LOG_ARCHIVE_DIR/README.txt"
+        check "no temporary files are left" test -z "$(find "$LOG_ARCHIVE_DIR" -name '.*')"
+
+        # Idempotency: a second plain run changes nothing; an explicit
+        # re-export of yesterday reproduces the same lines.
+        (cd "$LOG_ARCHIVE_DIR" && find . -type f | sort | xargs sha256sum) > before.sum
+        check "second run succeeds" ${gatheredExportExecStart}
+        (cd "$LOG_ARCHIVE_DIR" && find . -type f | sort | xargs sha256sum) > after.sum
+        check "second run leaves the archive unchanged" cmp before.sum after.sum
+        check "explicit re-export of yesterday succeeds" ${gatheredExportExecStart} "$y"
+        check "re-export reproduces the same lines" \
+          bash -c 'cmp <(sort y.jsonl) <(zstdcat "$1" | sort)' _ "$yf"
+        check "refuses to export today (not closed)" bash -c '! "$@"' _ ${gatheredExportExecStart} "$today"
+
+        # A closed day with no logs is lost data, not an empty success: the run
+        # fails (so ExecStartPost never moves the stamp and the stale alert
+        # fires) and leaves no day-file, so the next run retries it. Once in
+        # the catch-up window (one day further back than the unit looks)...
+        gap=$(date -u -d "$today - $((LOG_ARCHIVE_CATCH_UP_DAYS + 1)) days" +%F)
+        (cd "$LOG_ARCHIVE_DIR" && find . -type f | sort | xargs sha256sum) > before-gap.sum
+        check "a closed day with no logs fails the run" \
+          bash -c '! LOG_ARCHIVE_CATCH_UP_DAYS=$((LOG_ARCHIVE_CATCH_UP_DAYS + 1)) "$@"' _ ${gatheredExportExecStart}
+        check "and leaves no day-file for it" test ! -e "$(dayfile "$gap")"
+        check "the other days are untouched by the failed run" \
+          bash -c 'cd "$LOG_ARCHIVE_DIR" && find . -type f | sort | xargs sha256sum | cmp - "$1"' _ "$TMPDIR/before-gap.sum"
+        # ...and once named explicitly.
+        empty=$(date -u -d "$today - 20 days" +%F)
+        check "an explicit export of a day with no logs fails" bash -c '! "$@"' _ ${gatheredExportExecStart} "$empty"
+        check "and writes no day-file" test ! -e "$(dayfile "$empty")"
+        check "no temporary files are left after the failures" test -z "$(find "$LOG_ARCHIVE_DIR" -name '.*')"
+
+        echo all-checks-ran >> "$results"
+        if grep -q '^FAIL' "$results"; then
+          { echo fail; cat "$results"; echo '--- check log'; tail -50 check.log; } > $out
+        else
+          echo pass > $out
+        fi
+      '';
+  logExportTestResult =
+    if gatheredExportExecStart == "" then
+      "fail\nno observability-log-archive unit on calamansi, nothing to run\n"
+    else
+      builtins.readFile logExportTest;
+
 
   # ── Assertions ──────────────────────────────────────────────────────
   #
@@ -953,6 +1485,7 @@ let
       # accumulation.
       assertion =
         committedRuleFiles == [
+          "calamansi-archive.0.yaml"
           "calamansi-storage2.0.yaml"
           "generic.0.yaml"
           "generic.1.yaml"
@@ -1193,14 +1726,16 @@ let
     {
       assertion =
         builtins.filter (n: lib.hasPrefix "textfile-check-" n) (builtins.attrNames hostCfg.systemd.services)
-        == [ ];
-      message = "The observability host has textfile-check units even though it declares no checks. The check units must appear only with the entries that need them.";
+        == map (n: "textfile-check-${n}") (builtins.attrNames hostCfg.my.observability.textfileChecks);
+      message = "The observability host has textfile-check units it does not declare. The check units must appear only with the entries that need them.";
     }
 
     # A declared check becomes a service *and* a timer, named after the entry.
     {
       assertion =
         checkNames == [
+          "textfile-check-archive-logs" # calamansi's own (BOX-337)
+          "textfile-check-archive-metrics" # calamansi's own (BOX-336)
           "textfile-check-demo-db"
           "textfile-check-disk-snapshot"
         ];
@@ -1482,6 +2017,301 @@ let
       assertion = lib.all (n: builtins.elem n allAlertNames) overviewAlertBoundNames;
       message = "A rule the Overview's status panels mirror (${lib.concatStringsSep ", " overviewAlertBoundNames}) is not among the committed alert names. Either a rule was renamed and the dashboard kept the old shape, or the panel was written against something that never existed.";
     }
+
+    # ── BOX-335: the receiver ───────────────────────────────────────
+
+    {
+      assertion = vlagentCfg.enable;
+      message = "calamansi runs no vlagent, so nothing receives the gateway's and storage2's syslog (BOX-335).";
+    }
+    {
+      assertion = builtins.elem "-syslog.listenAddr.udp=:${toString syslogPort}" vlagentArgs;
+      message = "vlagent does not listen for syslog on UDP ${toString syslogPort} on every interface. Both devices send there, and nothing else is configured on them.";
+    }
+    {
+      # Without the sender's address the only per-device field is the syslog
+      # header's hostname, which each device fills in its own way (or not at
+      # all). `remote_ip` is what makes "searchable by device" a fact.
+      assertion = builtins.elem "-syslog.useRemoteIP.udp" vlagentArgs;
+      message = "vlagent does not record the sender's address (`-syslog.useRemoteIP.udp`), so gateway and storage2 events cannot be told apart reliably.";
+    }
+    {
+      # BOX-314: UniFi's CEF timestamps are local time with no zone. Parsed as
+      # anything else, events land hours away from the window WanFailover reads.
+      assertion = builtins.elem "-syslog.useLocalTimestamp.udp" vlagentArgs;
+      message = "vlagent trusts the devices' own syslog timestamps. UniFi sends zone-less local time, which puts events outside the WanFailover window.";
+    }
+    {
+      assertion =
+        vlagentCfg.remoteWrite.url
+        == "http://127.0.0.1:${toString hostCfg.my.observabilityLogsPort}/insert/native";
+      message = "vlagent does not forward to this host's VictoriaLogs at /insert/native, so received syslog goes nowhere.";
+    }
+    {
+      # vlagent's HTTP side serves /metrics and its own ingest API; the LAN has
+      # no business with either.
+      assertion =
+        lib.any (a: lib.hasPrefix "-httpListenAddr=127.0.0.1:" a) vlagentArgs && !vlagentCfg.openFirewall;
+      message = "vlagent's HTTP listener is not loopback-only (or the module opened its firewall port).";
+    }
+    {
+      # services.vlagent runs under DynamicUser, which cannot bind below 1024
+      # without exactly this grant.
+      assertion = builtins.elem "CAP_NET_BIND_SERVICE" (
+        lib.toList (hostCfg.systemd.services.vlagent.serviceConfig.AmbientCapabilities or [ ])
+      );
+      message = "vlagent is not granted CAP_NET_BIND_SERVICE, so it cannot bind UDP ${toString syslogPort} and dies at startup.";
+    }
+
+    # ── BOX-335: UDP 514 is closed to every other source ────────────
+
+    {
+      assertion =
+        syslogAcceptedSources == [
+          syslogUnifiSource
+          syslogStorage2Source
+        ];
+      message = "UDP ${toString syslogPort} is not accepted from exactly the UniFi Cloud Key (${syslogUnifiSource}) and storage2 (${syslogStorage2Source}); see result.syslogAcceptedSources.";
+    }
+    {
+      # Every rule naming the port is a per-source accept above or a
+      # trusted-interface refuse below; a line without `-s` would open it to
+      # the whole LAN.
+      assertion =
+        builtins.length syslogFirewallLines
+        == builtins.length syslogAcceptedSources + builtins.length syslogRefusedInterfaces;
+      message = "A firewall rule mentions UDP ${toString syslogPort} without being a per-source accept for one of the two devices or a trusted-interface refuse.";
+    }
+    {
+      # Literal, not only "every trusted interface": a test that derived the
+      # set from the config would pass if tailscale0 stopped being listed there
+      # while something else still trusted it.
+      assertion =
+        builtins.elem "tailscale0" syslogRefusedInterfaces
+        && lib.all (i: builtins.elem i syslogRefusedInterfaces) syslogTrustedInterfaces;
+      message = "UDP ${toString syslogPort} is not refused on every trusted interface (${lib.concatStringsSep ", " syslogTrustedInterfaces}) ahead of its blanket accept, so every tailnet node can send syslog; see result.syslogRefusedInterfaces.";
+    }
+    {
+      assertion = !syslogOpenToAll;
+      message = "UDP ${toString syslogPort} is in an allowedUDPPorts/allowedUDPPortRanges option, which opens it to every source.";
+    }
+    {
+      assertion = lib.any (
+        m: lib.hasInfix "observabilitySyslogSources is empty" m
+      ) syslogNoSourcesFailures;
+      message = "Enabling my.observabilitySyslog with no sources does not fail evaluation, so a receiver that admits nobody would deploy silently.";
+    }
+    {
+      assertion = lib.any (m: lib.hasInfix "is a CIDR" m) syslogCidrFailures;
+      message = "A CIDR in my.observabilitySyslogSources does not fail evaluation, so the per-device rule could silently widen to a subnet.";
+    }
+
+    # ── BOX-335: WAN failover, evaluated against the log store ──────
+
+    {
+      assertion = committedLogRuleFiles == [ "calamansi-syslog.0.yaml" ];
+      message = "The gathered `logs` rulesets are not exactly calamansi's syslog rules (calamansi-syslog.0.yaml). If a feature just added log rules, name its file here.";
+    }
+    {
+      assertion =
+        builtins.elem "WanFailover" syslogAlertNames && lib.hasInfix "severity: warning" syslogRulesText;
+      message = "No WanFailover alert at BOX-320's `warning` severity in observability-syslog.rules.yaml.";
+    }
+    {
+      # LogsQL is not MetricsQL: a log rule in the metrics vmalert fails every
+      # evaluation, silently. It needs its own instance on the log store.
+      assertion = vmalertLogs != null && lib.hasInfix "vmalert-rules-logs" (ruleDirOf vmalertLogs);
+      message = "No vmalert-logs unit loads the rendered `logs` rule farm, so WanFailover is never evaluated.";
+    }
+    {
+      assertion =
+        lib.hasInfix "-datasource.url=http://127.0.0.1:${toString hostCfg.my.observabilityLogsPort}" vmalertLogsExecStart
+        && lib.hasInfix "-rule.defaultRuleType=vlogs" vmalertLogsExecStart;
+      message = "vmalert-logs does not query VictoriaLogs with LogsQL (-datasource.url on the logs port, -rule.defaultRuleType=vlogs).";
+    }
+    {
+      assertion = lib.hasInfix "-notifier.url=http://127.0.0.1:${toString hostCfg.my.observabilityAlertmanagerPort}" vmalertLogsExecStart;
+      message = "vmalert-logs does not notify this host's Alertmanager, so a firing WanFailover reaches nobody.";
+    }
+    {
+      # Measured with a replayed event: at vmalert's 30s default an event can
+      # fall after the first evaluation's window and wait a whole interval.
+      assertion = lib.hasInfix "-rule.evalDelay=5s" vmalertLogsExecStart;
+      message = "vmalert-logs uses vmalert's default 30s -rule.evalDelay, tuned for VictoriaMetrics' ingest delay; VictoriaLogs has none.";
+    }
+    {
+      assertion = !lib.hasInfix "vmalert-rules-logs" committedRuleDir;
+      message = "The metrics vmalert loads the logs rule farm; it would evaluate LogsQL as MetricsQL and fail every iteration.";
+    }
+    {
+      # Both new processes are watched by this host's own agent: a dead
+      # receiver or a dead log vmalert is otherwise indistinguishable from a
+      # quiet network.
+      assertion = builtins.elem "vlagent" jobNames && builtins.elem "vmalert-logs" jobNames;
+      message = "calamansi's agent does not scrape vlagent and vmalert-logs, so a dead receiver or log-rule evaluator is invisible.";
+    }
+  
+    # ── BOX-336: the archive share and the weekly metrics backup ─────────
+
+    # The share is NFS from storage2, on demand, and lets go when idle. NFSv3
+    # because storage2's portmapper registers only `nfs` v3 (rpcinfo, probed
+    # 2026-11-28); a v4 mount would fail with "Protocol not supported".
+    {
+      assertion =
+        archiveMount != null
+        && archiveMount.fsType == "nfs"
+        && archiveMount.device == "${hostCfg.my.storage2Address}:${hostCfg.my.observabilityArchiveExport}";
+      message = "calamansi has no NFS mount of storage2's archive export at obs.archivePath. The metrics backup would write to the local disk it is meant to survive.";
+    }
+    {
+      assertion =
+        lib.all (o: builtins.elem o archiveMountOptions) [
+          "noauto"
+          "x-systemd.automount"
+          "nfsvers=3"
+        ]
+        && lib.any (lib.hasPrefix "x-systemd.idle-timeout=") archiveMountOptions;
+      message = "The archive mount is not an idle-timeout automount over NFSv3 (noauto, x-systemd.automount, x-systemd.idle-timeout, nfsvers=3). BOX-336: the share mounts on access and unmounts when idle.";
+    }
+    {
+      assertion = lib.any (
+        f:
+        lib.hasPrefix "--collector.filesystem.mount-points-exclude=" f && lib.hasInfix "|${archivePath})" f
+      ) hostCfg.services.prometheus.exporters.node.extraFlags;
+      message = "node_exporter's filesystem collector does not exclude ${archivePath}. Its per-scrape statfs resets the automount's idle timeout, so the share never unmounts.";
+    }
+    {
+      assertion = !(archiveOffCfg.fileSystems ? ${archivePath}) && !(archiveOffCfg.systemd.services ? observability-metrics-backup);
+      message = "With my.observabilityArchive off, the archive mount or the backup unit still exists. The flag must own both.";
+    }
+    {
+      assertion = !(lumquat.fileSystems ? ${archivePath});
+      message = "lumquat mounts the archive share. Only the observability host writes to it.";
+    }
+
+    # The backup: vmbackup, of the store's real data path, through a snapshot
+    # on its loopback listener, into the share — the same -dst every week,
+    # which is what makes it incremental.
+    {
+      assertion =
+        lib.hasInfix "/bin/vmbackup" backupExecStart
+        && lib.hasInfix "-storageDataPath=/var/lib/${hostCfg.services.victoriametrics.stateDir}" backupExecStart
+        && lib.hasInfix "-snapshot.createURL=http://127.0.0.1:8428/snapshot/create" backupExecStart
+        && lib.hasInfix "-dst=fs://${archivePath}/vmbackup" backupExecStart;
+      message = "The metrics backup does not run vmbackup of /var/lib/victoriametrics via a loopback snapshot into fs://<archive>/vmbackup. Any of those wrong and the backup is empty, fails, or lands off the share.";
+    }
+    {
+      assertion = builtins.elem archivePath (backupService.unitConfig.RequiresMountsFor or [ ]);
+      message = "The backup unit does not require the archive mount, so it could run (and write) with the share absent.";
+    }
+    {
+      # The process sits *in* the share for its whole run, so the automount's
+      # idle timeout cannot expire it mid-backup.
+      assertion = (backupService.serviceConfig.WorkingDirectory or "") == archivePath;
+      message = "The backup unit's working directory is not the archive mount point, so the idle timeout could unmount the share between two of vmbackup's file writes.";
+    }
+    {
+      assertion = !(builtins.elem "multi-user.target" (backupService.wantedBy or [ ]));
+      message = "The backup service is wanted by multi-user.target, so every boot and every switch would start a full-store backup. The timer is the only thing that starts it.";
+    }
+    {
+      assertion =
+        (backupTimer.OnCalendar or null) != null && (backupTimer.Persistent or false);
+      message = "The backup timer has no OnCalendar schedule with Persistent=true. Without Persistent, a calamansi that was off at backup time skips the week.";
+    }
+
+    # Freshness: the check publishes when the newest backup succeeded and the
+    # age it is allowed to reach — the two series the stale rule compares.
+    {
+      assertion =
+        lib.hasInfix ''archive_last_success_timestamp_seconds{kind="metrics"}'' archiveMetricsScript
+        && lib.hasInfix ''archive_max_age_seconds{kind="metrics"}'' archiveMetricsScript;
+      message = "calamansi has no textfile-check-archive-metrics publishing archive_last_success_timestamp_seconds and archive_max_age_seconds for kind=\"metrics\". The stale alert would have nothing to compare.";
+    }
+    {
+      assertion =
+        backupService ? serviceConfig.ExecStartPost
+        && lib.hasInfix (obsHelper.archiveStampFile "metrics") (builtins.readFile backupService.serviceConfig.ExecStartPost);
+      message = "The backup does not record its success in obs.archiveStampFile \"metrics\", the file the freshness check reads. The stamp would never move and the alert would fire forever.";
+    }
+
+    # The rule: one stale rule, generic over kind.
+    {
+      assertion = builtins.elem "ArchiveOrBackupStale" archiveRuleNames;
+      message = "No ArchiveOrBackupStale rule reached calamansi's vmalert rule directory. A skipped backup would raise nothing.";
+    }
+    {
+      assertion = !(lib.hasInfix "kind=" (builtins.readFile archiveRulesFile));
+      message = "archive.rules.yaml selects a specific `kind`. The stale rule must be generic so BOX-337's log archive is covered by publishing its series, not by editing the rule.";
+    }
+    {
+      assertion = archiveRuleTestResult == "pass\n";
+      message = "vmalert-tool unittest of ArchiveOrBackupStale failed: a stale or never-succeeded archive job must fire, and one within its own max age must not.\n${archiveRuleTestResult}";
+    }
+
+    # The BOX-337 seam: a second kind plugs in with the helper alone.
+    {
+      assertion =
+        lib.hasInfix ''archive_last_success_timestamp_seconds{kind="logs"}'' logArchiveScript
+        && lib.hasInfix ''archive_max_age_seconds{kind="logs"} 172800'' logArchiveScript
+        && lib.hasInfix (obsHelper.archiveStampFile "logs") logArchiveScript;
+      message = "obs.archiveFreshnessCheck { kind = \"logs\"; ... } did not render a check publishing kind=\"logs\" series from obs.archiveStampFile \"logs\". BOX-337 cannot plug into the stale alert.";
+    }
+
+    # ── BOX-337: the daily redacted log archive ──────────────────────────
+    {
+      assertion = logExportTestResult == "pass\n";
+      message = "The log archive export, run against a scratch VictoriaLogs loaded with planted secrets, failed. Either a planted secret reached the day-file, its context did not survive, or the day-file / idempotency / retention behaviour is wrong:\n${logExportTestResult}";
+    }
+    {
+      assertion =
+        logArchiveService != { }
+        && builtins.elem archivePath (logArchiveService.unitConfig.RequiresMountsFor or [ ])
+        && (logArchiveService.serviceConfig.WorkingDirectory or "") == archivePath
+        && (logArchiveEnv.LOG_ARCHIVE_DIR or "") == "${archivePath}/logs";
+      message = "calamansi's observability-log-archive does not write <archive>/logs from inside the required archive mount. Without RequiresMountsFor it could write to the local disk; without the WorkingDirectory the idle timeout could unmount the share mid-run.";
+    }
+    {
+      assertion =
+        builtins.elem "victorialogs.service" (logArchiveService.requires or [ ])
+        && builtins.elem "victorialogs.service" (logArchiveService.after or [ ])
+        && !(builtins.elem "multi-user.target" (logArchiveService.wantedBy or [ ]));
+      message = "The log export must require and follow victorialogs.service, and must run only from its timer (not at every boot/switch).";
+    }
+    {
+      assertion =
+        (logArchiveTimer.Persistent or false)
+        && (logArchiveTimer.OnCalendar or null) != null;
+      message = "The log export timer has no OnCalendar schedule or is not Persistent. A day missed while calamansi was off would never be caught up at boot.";
+    }
+    {
+      assertion = (logArchiveEnv.LOG_ARCHIVE_RETENTION_DAYS or "") == "1096";
+      message = "The log archive does not keep day-files for 3 years (1096 days, a leap day included). BOX-319's retention.";
+    }
+    {
+      assertion = lib.hasInfix (obsHelper.archiveStampFile "logs") logArchivePostScript;
+      message = "The log export does not record its success in obs.archiveStampFile \"logs\" after a successful run, so ArchiveOrBackupStale{kind=\"logs\"} would fire forever.";
+    }
+    {
+      assertion = lib.hasInfix ''archive_max_age_seconds{kind="logs"} 172800'' archiveLogsCheckScript;
+      message = "calamansi has no textfile-check-archive-logs with a 2-day max age (BOX-320: no success in 2 days). A missed export would never alert.";
+    }
+    {
+      assertion =
+        !(archiveOffCfg.systemd.services ? observability-log-archive)
+        && !(archiveOffCfg.systemd.timers ? observability-log-archive);
+      message = "With my.observabilityArchive off, the log export unit or timer still exists. The archive flag must own every archive job.";
+    }
+    {
+      assertion =
+        let
+          file = gatheredExportEnv.LOG_ARCHIVE_REDACTIONS or null;
+          rendered = if file == null then { } else builtins.fromJSON (builtins.readFile file);
+        in
+        (rendered.builtin or [ ]) != [ ]
+        && (rendered."lumquat-planted-feature" or [ ]) == [ plantedFeaturePattern ];
+      message = "The log export's redactions file does not hold both the built-in list and a pattern declared on lumquat (gathered as lumquat-planted-feature). Feature-declared redactions would be silently ignored.";
+    }
   ];
 
   failures = map (a: a.message) (builtins.filter (a: !a.assertion) assertions);
@@ -1581,6 +2411,17 @@ let
     bifrostDashboardUid = bifrostDashboard.uid or null;
     bifrostDashboardPanels = builtins.length (bifrostDashboard.panels or [ ]);
     bifrostRuleFile = bifrostAlertsInGathered;
+
+    # ── BOX-335 output: syslog ──
+    syslogVlagentArgs = vlagentArgs;
+    syslogFirewallLines = syslogFirewallLines;
+    syslogAcceptedSources = syslogAcceptedSources;
+    syslogRefusedInterfaces = syslogRefusedInterfaces;
+    committedLogRuleFiles = committedLogRuleFiles;
+    syslogAlertNames = syslogAlertNames;
+    vmalertLogsExecStart = vmalertLogsExecStart;
+    # ── BOX-337 ──
+    logExportTest = logExportTestResult;
 
     # ── The gate ──
     # Printed too, so a reader of the JSON sees the result without checking the

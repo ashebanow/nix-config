@@ -472,6 +472,68 @@
         here.
       '';
     };
+    observabilitySyslog = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        The observability host receives **CEF syslog** on UDP 514 from network
+        devices that cannot run an agent — the UniFi gateway and storage2
+        (BOX-335) — and alerts on a WAN failover.
+
+        Set on the observability host and nowhere else (asserted). The receiver
+        is `vlagent`, not VictoriaLogs' own syslog listener; the reasons are in
+        `modules/features/observability-syslog.nix`.
+      '';
+    };
+    observabilitySyslogSources = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = lib.literalExpression ''[ "10.40.0.234" "10.40.0.59" ]'';
+      description = ''
+        Single IP addresses allowed to send syslog to UDP 514: the UniFi
+        gateway and storage2 (see `docs/network.md`). No CIDRs (asserted).
+
+        Deliberately not `observabilityHostAllowedSources`: that list opens the
+        TCP *ingest* ports to agent hosts, and the devices must not reach those,
+        nor an agent host this one.
+
+        Write the address the packets actually **arrive from**, which is not
+        always the device the events describe: UniFi Network's CEF export comes
+        from the Cloud Key running the Network app, not from the gateway. A wrong entry fails silently (the rule matches nothing), so the
+        module asserts the list is non-empty and the on-host check is a
+        `tcpdump -ni any udp port 514`.
+      '';
+    };
+    # ── The archive (BOX-336, shared with BOX-337) ────────────────────────
+    #
+    # CONTEXT.md's **archive**: storage2, long-term, not queried live. One
+    # flag and one mount for every job that writes there — the weekly metrics
+    # backup (BOX-336) and the daily log export (BOX-337) — so the NAS is
+    # mounted once and a second job adds a subdirectory, not a second mount.
+    observabilityArchive = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Archive this observability host's data to storage2: mount the archive
+        share (NFS, on demand) at `/mnt/archive`, and run the weekly
+        incremental `vmbackup` of VictoriaMetrics and the daily redacted log
+        export into it. Each archive job publishes its freshness and the
+        generic `ArchiveOrBackupStale` rule watches all of them. See
+        `modules/features/observability-archive.nix` and
+        `observability-log-archive.nix`.
+
+        Requires `observabilityHost`.
+      '';
+    };
+    observabilityArchiveExport = lib.mkOption {
+      type = lib.types.str;
+      example = "/var/nfs/shared/observability";
+      description = ''
+        NFS export path on storage2 (`my.storage2Address`) holding the
+        archive. It is created by hand on the NAS (BOX-333), so it has no
+        default: the host sets it to what `showmount -e <storage2>` lists.
+      '';
+    };
     observabilityHostAllowedSources = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -516,10 +578,9 @@
     # cannot cycle; the cost is that changing a lumquat feature's rule means
     # redeploying calamansi.
     #
-    # `scrapeTargets`, `dashboards` and `rules` are consumed (BOX-326, BOX-329);
-    # `textfileChecks` (BOX-332) and `redactions` (BOX-337) are declared with
-    # their real types so those tickets extend this set rather than reshape it.
-    # Setting one of those two is inert today.
+    # `scrapeTargets`, `dashboards` and `rules` are consumed (BOX-326, BOX-329),
+    # `textfileChecks` by the agent (BOX-332) and `redactions` by the daily
+    # log export (BOX-337).
     #
     # Note what is NOT in this collection and never will be: a log source.
     # BOX-330 ships every agent host's whole journal (container logs included)
@@ -829,16 +890,23 @@
             default = { };
             description = ''
               Patterns to strip from log lines before they reach the archive:
-              the daily export applies them so a secret that was logged by
-              accident does not land in long-term off-host storage.
+              the daily export (BOX-337) applies them so a secret that was
+              logged by accident does not land in long-term off-host storage.
 
               A feature declares the patterns only it knows about (a bearer
               token shape, an API key format); the export job carries a
-              generic list of its own.
+              generic list of its own
+              (`modules/features/observability-log-archive.nix`). The
+              observability host gathers every agent host's entries at build
+              time, as `<host>-<name>`, so changing one means redeploying
+              calamansi.
 
-              **Not implemented yet (BOX-337 adds the archive export).**
-              Declared with its final type so BOX-337 adds a reader, not a
-              reshape.
+              Patterns are **Python `re`** syntax, run over every string value
+              of each exported log (decoded JSON, so no JSON escaping to
+              worry about). A match becomes `[REDACTED]`; if the pattern has a
+              named group `secret`, only that group is replaced:
+              `(?i)x-api-key: (?P<secret>\S+)`. A pattern that does not compile
+              fails the build.
             '';
             type = lib.types.attrsOf (
               lib.types.submodule {

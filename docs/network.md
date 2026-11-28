@@ -20,13 +20,14 @@ history only ever mentions `10.40.60.0/24`, so it looks like the whole LAN.
 | --- | --- | --- |
 | lumquat | `10.40.0.87` | the AI server; observability **agent**, remote-writes to calamansi |
 | storage2 | `10.40.0.59` | UniFi UNAS Pro; SMB `smb://10.40.0.59`; SNMPv3 + CEF syslog source; archive |
+| unifi (`unifi.cattivi.com`) | `10.40.0.234` | Cloud Key Gen2 Plus running UniFi Network; sends the site's CEF syslog (BOX-335) |
 | miraclemax (secondary) | `10.40.0.240` | macOS workstation; also on `.60` |
 
 **`10.40.60.0/24`** — the workstation and device side:
 
 | Host | Address | Notes |
 | --- | --- | --- |
-| gateway | `10.40.60.1` | UniFi gateway; CEF syslog source (BOX-335) |
+| gateway | `10.40.60.1` | UniFi gateway; also `10.40.0.1` on the server side (see below) |
 | bergamot | `10.40.60.74` | macOS workstation |
 | miracle_max | `10.40.60.97` | macOS workstation |
 | printer | `10.40.60.111` | IPP Everywhere (`hosts/yuzu/configuration.nix`) |
@@ -53,6 +54,18 @@ ingest port is unreachable" rather than "the rule is wrong".
 | --- | --- | --- |
 | `hosts/calamansi/configuration.nix` → `my.observabilityHostAllowedSources` | `10.40.0.87` | this file |
 | `hosts/lumquat/configuration.nix` → `my.observabilityHostAddress` | `10.40.0.61` | this file (BOX-324) |
+| `hosts/calamansi/configuration.nix` → `my.observabilitySyslogSources` | `10.40.0.234`, `10.40.0.59` | this file (BOX-335) |
 
-When BOX-335 lands the CEF syslog path, `my.observabilityHostAllowedSources` on
-calamansi gains the gateway (`10.40.60.1`) and storage2 (`10.40.0.59`).
+## UniFi's syslog comes from the Cloud Key, not the gateway
+
+UniFi Network's SIEM/CEF export — gateway events such as WAN failover and
+firewall blocks included — is sent by the Cloud Key that runs the Network app
+(`10.40.0.234`), not by the gateway (`10.40.60.1` / `10.40.0.1`). Verified with
+`tcpdump -ni any udp port 514` on calamansi on 2026-11-28: every UniFi event
+arrived from `.234` with `Cattivi-CK2Plus` as the syslog host. So `remote_ip`
+identifies the sender, and the device an event is about is in its CEF fields
+(`UNIFIhost`, `UNIFIconnectedToDeviceName`, …). A rule naming the gateway would
+match nothing.
+
+The syslog devices are deliberately not in `my.observabilityHostAllowedSources`:
+that list opens the TCP ingest ports, and the devices get UDP 514 only.

@@ -56,6 +56,16 @@
   # modules/features/storage2.nix and is UniFi's own notification's job.
   my.storage2 = true;
 
+  # The archive on storage2 (BOX-336): NFS automount + weekly vmbackup, and
+  # BOX-337's daily log export to the same share. The share is made by hand on
+  # the NAS (BOX-333): UniFi Drive shared drive `observability`, NFSv3 to
+  # calamansi only, Collaborative (all squash) so root's writes land as the
+  # NAS's anonymous user, sync writes. The path is what `showmount -e
+  # 10.40.0.59` lists; UniFi derives it from the drive, so it changes only if
+  # the drive is recreated.
+  my.observabilityArchive = true;
+  my.observabilityArchiveExport = "/volume/a1ce4f69-a09e-4b28-803f-577fbfd069e7/.srv/.unifi-drive/observability/.data";
+
   # Ingest is the one listener opened beyond loopback: other machines' agents
   # remote-write their metrics here. The port is VictoriaMetrics' default.
   my.observabilityIngestPort = 8428;
@@ -72,11 +82,21 @@
   # The house runs two subnets: 10.40.0.0/24 carries lumquat (10.40.0.87),
   # calamansi (10.40.0.61), storage2 (10.40.0.59) and miraclemax's secondary
   # (10.40.0.240); 10.40.60.0/24 carries bergamot (.74), miracle_max (.97), the
-  # printer (.111) and the gateway (.1).
+  # printer (.111) and the gateway (.1). The gateway is .1 on both sides.
   #
-  # BOX-324 must also add the UniFi gateway and storage2 here when the syslog
-  # path lands (BOX-335): those are 10.40.60.1 and 10.40.0.59 respectively.
+  # The syslog devices are *not* added here — see my.observabilitySyslogSources.
   my.observabilityHostAllowedSources = [ "10.40.0.87" ];
+
+  # CEF syslog from UniFi and storage2 (BOX-335). Separate from the list above
+  # on purpose: these devices get UDP 514 and nothing else. UniFi Network's
+  # SIEM export (gateway events included) is sent by the Cloud Key that runs
+  # the Network app, not by the gateway: verified with tcpdump on 2026-11-28.
+  # See docs/network.md.
+  my.observabilitySyslog = true;
+  my.observabilitySyslogSources = [
+    "10.40.0.234" # Cloud Key Gen2 Plus (UniFi Network; sends the site's CEF)
+    "10.40.0.59" # storage2
+  ];
 
   # Nothing else is decided yet. my.cockpit only if the observability work
   # wants it (BOX-325 renamed my.monitoring to my.cockpit; lumquat keeps it).
