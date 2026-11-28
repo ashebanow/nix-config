@@ -2153,7 +2153,8 @@ let
   
     # ── BOX-336: the archive share and the weekly metrics backup ─────────
 
-    # The share is NFS from storage2, on demand, and lets go when idle. NFSv3
+    # The share is NFS from storage2, mounted on demand and released by the job
+    # that used it (below), not by an idle timeout. NFSv3
     # because storage2's portmapper registers only `nfs` v3 (rpcinfo, probed
     # 2026-11-28); a v4 mount would fail with "Protocol not supported".
     {
@@ -2170,15 +2171,26 @@ let
           "x-systemd.automount"
           "nfsvers=3"
         ]
-        && lib.any (lib.hasPrefix "x-systemd.idle-timeout=") archiveMountOptions;
-      message = "The archive mount is not an idle-timeout automount over NFSv3 (noauto, x-systemd.automount, x-systemd.idle-timeout, nfsvers=3). BOX-336: the share mounts on access and unmounts when idle.";
+        && !lib.any (lib.hasPrefix "x-systemd.idle-timeout=") archiveMountOptions;
+      message = "The archive mount is not an on-demand automount over NFSv3 (noauto, x-systemd.automount, nfsvers=3), or it still sets x-systemd.idle-timeout. The idle timeout never fired on calamansi (2026-11-28): the kernel refused every expire. The jobs release the share instead.";
+    }
+    # BOX-336 "unmounts when idle": each archive job unmounts the share when it
+    # stops, success or failure, so the next run gets a fresh mount and a NAS
+    # reboot in between cannot leave a stale handle. `+` runs it outside the
+    # unit's mount namespace, or it would only unmount the unit's private copy.
+    {
+      assertion = lib.all (svc: (svc.serviceConfig.ExecStopPost or null) == "+${obsHelper.archiveUnmount flake.nixosConfigurations.calamansi.pkgs}") [
+        backupService
+        logArchiveService
+      ];
+      message = "An archive job does not unmount the share when it stops (ExecStopPost = \"+<obs.archiveUnmount>\"). Without it the share stays mounted indefinitely: the idle timeout does not work on this host.";
     }
     {
       assertion = lib.any (
         f:
         lib.hasPrefix "--collector.filesystem.mount-points-exclude=" f && lib.hasInfix "|${archivePath})" f
       ) hostCfg.services.prometheus.exporters.node.extraFlags;
-      message = "node_exporter's filesystem collector does not exclude ${archivePath}. Its per-scrape statfs resets the automount's idle timeout, so the share never unmounts.";
+      message = "node_exporter's filesystem collector does not exclude ${archivePath}. Its per-scrape statfs would re-mount the share after every job's unmount.";
     }
     {
       assertion = !(archiveOffCfg.fileSystems ? ${archivePath}) && !(archiveOffCfg.systemd.services ? observability-metrics-backup);
@@ -2205,10 +2217,10 @@ let
       message = "The backup unit does not require the archive mount, so it could run (and write) with the share absent.";
     }
     {
-      # The process sits *in* the share for its whole run, so the automount's
-      # idle timeout cannot expire it mid-backup.
+      # The process sits *in* the share for its whole run, so nothing else's
+      # unmount (another job's ExecStopPost) can take it away mid-backup.
       assertion = (backupService.serviceConfig.WorkingDirectory or "") == archivePath;
-      message = "The backup unit's working directory is not the archive mount point, so the idle timeout could unmount the share between two of vmbackup's file writes.";
+      message = "The backup unit's working directory is not the archive mount point, so another archive job's unmount could take the share away between two of vmbackup's file writes.";
     }
     {
       assertion = !(builtins.elem "multi-user.target" (backupService.wantedBy or [ ]));
@@ -2269,7 +2281,7 @@ let
         && builtins.elem archivePath (logArchiveService.unitConfig.RequiresMountsFor or [ ])
         && (logArchiveService.serviceConfig.WorkingDirectory or "") == archivePath
         && (logArchiveEnv.LOG_ARCHIVE_DIR or "") == "${archivePath}/logs";
-      message = "calamansi's observability-log-archive does not write <archive>/logs from inside the required archive mount. Without RequiresMountsFor it could write to the local disk; without the WorkingDirectory the idle timeout could unmount the share mid-run.";
+      message = "calamansi's observability-log-archive does not write <archive>/logs from inside the required archive mount. Without RequiresMountsFor it could write to the local disk; without the WorkingDirectory another archive job's unmount could take the share away mid-run.";
     }
     {
       assertion =

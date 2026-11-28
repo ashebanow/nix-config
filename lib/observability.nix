@@ -645,8 +645,10 @@ rec {
   # job has the same shape, so it is written once:
   #
   #   - `RequiresMountsFor` the share (the mount, not just the automount), and
-  #     `WorkingDirectory` inside it, so the idle timeout cannot unmount it
-  #     mid-run and the job can never write to the local disk instead;
+  #     `WorkingDirectory` inside it, so another job's unmount cannot take it
+  #     away mid-run and the job can never write to the local disk instead;
+  #   - `archiveUnmount` (below) in ExecStopPost, so the share is released when
+  #     the job ends, whether it succeeded or not;
   #   - root, low priority, the usual hardening (it writes the NFS share and
   #     the root-owned stamp directory);
   #   - the stamp moves in ExecStartPost, which systemd runs only after
@@ -654,6 +656,27 @@ rec {
   #   - `schedule` and `maxAgeSeconds` are given together, so how often a job
   #     runs and how stale it may get are never decided in two places.
   #
+  # Release the archive share after a job. It replaces the automount's idle
+  # timeout, which never fired on calamansi (2026-11-28: systemd asked every
+  # minute, the kernel refused each expire with nothing using the share).
+  # Unmounting per job also means every run gets a fresh mount, so a storage2
+  # reboot between runs cannot leave a stale handle behind.
+  #
+  # Run with `+` (outside the unit's mount namespace), or it would unmount
+  # only the unit's private copy. A plain `umount`, not `systemctl stop`: if
+  # another job or a person is still in the share it fails with EBUSY and the
+  # share stays for them, where stopping the mount unit would stop that other
+  # job too. Only an NFS mount is unmounted, never the autofs point beneath it.
+  archiveUnmount =
+    pkgs:
+    pkgs.writeShellScript "archive-unmount" ''
+      cd /
+      if ${pkgs.util-linux}/bin/findmnt -n -t nfs,nfs4 --mountpoint ${archivePath} >/dev/null; then
+        ${pkgs.util-linux}/bin/umount ${archivePath} \
+          || echo "archive share still in use; left mounted" >&2
+      fi
+    '';
+
   # Run only from the timer, never at boot: a backup per switch is not wanted.
   archiveJob =
     {
@@ -685,6 +708,7 @@ rec {
             ${verifySuccess}
             ${recordArchiveSuccess kind}
           '';
+          ExecStopPost = "+${archiveUnmount pkgs}";
           TimeoutStartSec = timeout;
           Nice = 10;
           IOSchedulingClass = "idle";

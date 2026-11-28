@@ -19,9 +19,11 @@
 # ## The mount
 #
 # `noauto` + `x-systemd.automount`: the NAS is mounted on first access and
-# released after `idleTimeout` (below), so a NAS reboot is never
-# a boot failure or a stale handle on an always-open mount. NFSv3 because that
-# is all storage2's portmapper registers (rpcinfo, 2026-11-28). `soft` with a
+# released by the job that used it (`obs.archiveUnmount`), so a NAS reboot is
+# never a boot failure or a stale handle on an always-open mount. Not an
+# `x-systemd.idle-timeout`: it never fired here (see `obs.archiveUnmount`).
+# NFSv3 because that is all storage2's portmapper registers (rpcinfo,
+# 2026-11-28). `soft` with a
 # bounded timeout so a vanished NAS fails the job (and alerts) instead of
 # leaving it in uninterruptible sleep.
 #
@@ -57,10 +59,6 @@
       archiveDir = obs.archivePath;
       backupDir = "${archiveDir}/vmbackup";
 
-      # After this long with nothing using it, systemd unmounts the share. A
-      # running job cannot be cut off by it: each sits in the mount point.
-      idleTimeout = "10min";
-
       # nixpkgs' module always passes -storageDataPath=/var/lib/<stateDir>.
       vmDataPath = "/var/lib/${vm.stateDir}";
       vmUrl = "http://127.0.0.1:${lib.last (lib.splitString ":" vm.listenAddress)}";
@@ -83,7 +81,6 @@
               options = [
                 "noauto"
                 "x-systemd.automount"
-                "x-systemd.idle-timeout=${idleTimeout}"
                 "x-systemd.mount-timeout=30s"
                 "_netdev"
                 "nfsvers=3"
@@ -95,8 +92,8 @@
             };
 
             # node_exporter's filesystem collector statfs()es every mount on each
-            # scrape, which counts as use and resets the idle timeout, so the
-            # share would never unmount (seen on calamansi 2026-11-28). Exclude it.
+            # scrape, which would hold the share open and fight the jobs'
+            # unmount (seen on calamansi 2026-11-28). Exclude it.
             # The rest of the regex is node_exporter's own default, which this
             # flag replaces rather than extends.
             services.prometheus.exporters.node.extraFlags = [

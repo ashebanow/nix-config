@@ -25,9 +25,12 @@ storage2's archive share. Config: `modules/features/observability-archive.nix`.
 systemctl status mnt-archive.automount     # active (waiting)
 ls /mnt/archive                            # triggers the mount
 findmnt /mnt/archive                       # nfs, vers=3
-# wait the idle timeout (10 min) with nothing using it:
-findmnt /mnt/archive                       # only the autofs entry remains
 ```
+
+Each archive job unmounts the share when it ends (`obs.archiveUnmount`), so
+after a run only the autofs entry remains. A share you mounted by hand with
+`ls` stays until the next job ends, or `sudo umount /mnt/archive`. There is
+no idle timeout: on this host the kernel never expired the mount.
 
 ## Run a backup now
 
