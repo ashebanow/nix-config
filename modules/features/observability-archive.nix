@@ -11,12 +11,10 @@
 #   metrics      a weekly `vmbackup` of VictoriaMetrics into
 #                `<archive>/vmbackup`, and its freshness check (kind=metrics)
 #
-# BOX-337 (observability-log-archive.nix) plugs in by writing under
-# `<archive>/logs` from a unit with
-# `RequiresMountsFor` + `WorkingDirectory` on the archive path (as below),
-# recording success with `obs.recordArchiveSuccess "logs"`, and declaring
-# `obs.archiveFreshnessCheck { kind = "logs"; maxAgeSeconds = 2 * 86400; }`.
-# It declares no mount and no rule.
+# Each job is one `obs.archiveJob` (lib/observability.nix): the unit pinned to
+# the mount, its Persistent timer, the success stamp and the freshness check.
+# BOX-337 (observability-log-archive.nix) is the second, writing under
+# `<archive>/logs`; it declares no mount and no rule.
 #
 # ## The mount
 #
@@ -63,73 +61,60 @@
       # running job cannot be cut off by it: each sits in the mount point.
       idleTimeout = "10min";
 
-      # When the backup runs (host time zone) and how old its newest success
-      # may get before ArchiveOrBackupStale fires: a week plus a day, so one
-      # missed run is stale a day later. The timer is Persistent, so a run
-      # missed while the host was off happens at the next boot.
-      schedule = "Sun *-*-* 03:30:00";
-      maxAgeSeconds = 8 * 86400;
-
       # nixpkgs' module always passes -storageDataPath=/var/lib/<stateDir>.
       vmDataPath = "/var/lib/${vm.stateDir}";
       vmUrl = "http://127.0.0.1:${lib.last (lib.splitString ":" vm.listenAddress)}";
-
-      recordSuccess = pkgs.writeShellScript "observability-metrics-backup-record" ''
-        set -eu
-        if [ ! -f ${lib.escapeShellArg backupDir}/backup_complete.ignore ]; then
-          echo "vmbackup exited 0 but ${backupDir}/backup_complete.ignore is missing; not recording success" >&2
-          exit 1
-        fi
-        ${obs.recordArchiveSuccess "metrics"}
-      '';
     in
     {
-      config = lib.mkIf cfg.observabilityArchive {
-        assertions = [
+      config = lib.mkIf cfg.observabilityArchive (
+        lib.mkMerge [
           {
-            assertion = cfg.observabilityHost;
-            message = "my.observabilityArchive archives the observability host's stores; set it only on the host with my.observabilityHost.";
+            assertions = [
+              {
+                assertion = cfg.observabilityHost;
+                message = "my.observabilityArchive archives the observability host's stores; set it only on the host with my.observabilityHost.";
+              }
+            ];
+
+            # ── Shared: the share, the stamps, the rule ─────────────────────────
+            fileSystems.${archiveDir} = {
+              device = "${cfg.storage2Address}:${cfg.observabilityArchiveExport}";
+              fsType = "nfs";
+              options = [
+                "noauto"
+                "x-systemd.automount"
+                "x-systemd.idle-timeout=${idleTimeout}"
+                "x-systemd.mount-timeout=30s"
+                "_netdev"
+                "nfsvers=3"
+                "proto=tcp"
+                "soft"
+                "timeo=150"
+                "retrans=3"
+              ];
+            };
+
+            systemd.tmpfiles.rules = [ "d ${obs.archiveStateDirectory} 0755 root root -" ];
+
+            my.observability.rules.archive = {
+              files = [ ./archive.rules.yaml ];
+              type = "metrics";
+            };
           }
-        ];
 
-        # ── Shared: the share, the stamps, the rule ─────────────────────────
-        fileSystems.${archiveDir} = {
-          device = "${cfg.storage2Address}:${cfg.observabilityArchiveExport}";
-          fsType = "nfs";
-          options = [
-            "noauto"
-            "x-systemd.automount"
-            "x-systemd.idle-timeout=${idleTimeout}"
-            "x-systemd.mount-timeout=30s"
-            "_netdev"
-            "nfsvers=3"
-            "proto=tcp"
-            "soft"
-            "timeo=150"
-            "retrans=3"
-          ];
-        };
-
-        systemd.tmpfiles.rules = [ "d ${obs.archiveStateDirectory} 0755 root root -" ];
-
-        my.observability.rules.archive = {
-          files = [ ./archive.rules.yaml ];
-          type = "metrics";
-        };
-
-        # ── Metrics: weekly incremental vmbackup ────────────────────────────
-        systemd.services.observability-metrics-backup = {
-          description = "Incremental vmbackup of VictoriaMetrics to the storage2 archive";
-          requires = [ "victoriametrics.service" ];
-          after = [ "victoriametrics.service" ];
-          # Requires *and* orders after the mount (not just the automount), and
-          # sitting in it as the working directory keeps it busy, so the idle
-          # timeout cannot expire it mid-run.
-          unitConfig.RequiresMountsFor = [ archiveDir ];
-          serviceConfig = {
-            Type = "oneshot";
-            WorkingDirectory = archiveDir;
-            ExecStart = lib.escapeShellArgs [
+          # ── Metrics: weekly incremental vmbackup ────────────────────────────
+          (obs.archiveJob {
+            inherit pkgs;
+            name = "observability-metrics-backup";
+            kind = "metrics";
+            description = "Incremental vmbackup of VictoriaMetrics to the storage2 archive";
+            # Weekly, in host time. Stale at a week plus a day, so one missed run
+            # alerts a day later; a run missed while the host was off happens at
+            # the next boot (Persistent timer).
+            schedule = "Sun *-*-* 03:30:00";
+            maxAgeSeconds = 8 * 86400;
+            needs = [ "victoriametrics.service" ];
+            execStart = lib.escapeShellArgs [
               "${vm.package}/bin/vmbackup"
               "-storageDataPath=${vmDataPath}"
               "-snapshot.createURL=${vmUrl}/snapshot/create"
@@ -137,29 +122,15 @@
               # Its own /metrics listener; nothing scrapes it, keep it local.
               "-httpListenAddr=127.0.0.1:8420"
             ];
-            ExecStartPost = recordSuccess;
-            TimeoutStartSec = "6h";
-            Nice = 10;
-            IOSchedulingClass = "idle";
-            ProtectSystem = "full";
-            ProtectHome = true;
-            PrivateTmp = true;
-            NoNewPrivileges = true;
-          };
-        };
-
-        systemd.timers.observability-metrics-backup = {
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnCalendar = schedule;
-            Persistent = true;
-          };
-        };
-
-        my.observability.textfileChecks.archive-metrics = obs.archiveFreshnessCheck {
-          kind = "metrics";
-          inherit maxAgeSeconds;
-        };
-      };
+            timeout = "6h";
+            verifySuccess = ''
+              if [ ! -f ${lib.escapeShellArg backupDir}/backup_complete.ignore ]; then
+                echo "vmbackup exited 0 but ${backupDir}/backup_complete.ignore is missing; not recording success" >&2
+                exit 1
+              fi
+            '';
+          })
+        ]
+      );
     };
 }

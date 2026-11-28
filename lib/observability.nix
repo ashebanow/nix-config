@@ -46,8 +46,7 @@ rec {
       # `labels`, which is how storage2 reports the NAS address rather than the
       # local exporter: that target scrapes `127.0.0.1:9116/snmp?target=<nas>`,
       # so the declared address says nothing about which device is behind it.
-      relabel_configs =
-        [ (rewriteInstanceTo (target.labels.instance or (lib.head hosts))) ];
+      relabel_configs = [ (rewriteInstanceTo (target.labels.instance or (lib.head hosts))) ];
     }
     // lib.optionalAttrs (target.interval != null) { scrape_interval = target.interval; }
     // lib.optionalAttrs (target.scrapeTimeout != null) { scrape_timeout = target.scrapeTimeout; };
@@ -92,12 +91,10 @@ rec {
   #
   # `regex` is `""` (match everything) with no `source_labels`, which is the
   # documented way to write a constant into a label at target-relabel time.
-  rewriteInstanceTo =
-    value:
-    {
-      target_label = "instance";
-      replacement = value;
-    };
+  rewriteInstanceTo = value: {
+    target_label = "instance";
+    replacement = value;
+  };
 
   # The whole Prometheus scrape config document. Named after the file the
   # service consumes so a reader can go straight from a rendered path to this
@@ -119,10 +116,12 @@ rec {
   # prebuilts and the gathered dashboards). It used to also exist as
   # `mkDashboardLinks`, which nothing called — one rendering shape with two
   # names is exactly the drift this file exists to prevent.
-  dashboardEntries = dashboards: lib.mapAttrsToList (name: dashboard: {
-    name = "${name}.json";
-    path = dashboard.path;
-  }) dashboards;
+  dashboardEntries =
+    dashboards:
+    lib.mapAttrsToList (name: dashboard: {
+      name = "${name}.json";
+      path = dashboard.path;
+    }) dashboards;
 
   # ── Alert rules ───────────────────────────────────────────────────────
   #
@@ -355,13 +354,12 @@ rec {
   # `set -u` and `pipefail` but deliberately **not** `set -e`: a check that
   # fails partway should still publish what it knows (`..._success 0`) rather
   # than leaving the previous file in place looking healthy forever.
-  textfileScript =
-    name: body: ''
-      set -uo pipefail
-      umask 022
-      ${emitTextfile name}
-      ${body}
-    '';
+  textfileScript = name: body: ''
+    set -uo pipefail
+    umask 022
+    ${emitTextfile name}
+    ${body}
+  '';
 
   # ── sqlite checks ─────────────────────────────────────────────────────
   #
@@ -474,8 +472,7 @@ rec {
           unix = "CAST(${timeColumn} AS INTEGER)";
           unixmilli = "CAST(${timeColumn} AS INTEGER) / 1000";
         }
-        .${timeFormat}
-          or (throw "sqliteCheck: timeFormat must be iso, unix or unixmilli");
+        .${timeFormat} or (throw "sqliteCheck: timeFormat must be iso, unix or unixmilli");
 
       # One row, two columns, space-separated: `<count> <newest-epoch>`.
       # `coalesce(…, 0)` so an empty table reports 0 rather than NULL, and the
@@ -538,8 +535,7 @@ rec {
   # The account a check's unit declares. A check with an escape hatch must be
   # able to become root, so its unit is root and the script drops to the owning
   # user itself; a check without one runs directly as the owning user.
-  checkUnitUser =
-    check: if check.unreadableAs == null then check.user else "root";
+  checkUnitUser = check: if check.unreadableAs == null then check.user else "root";
 
   # The shell that runs just before a check's own body: without an escape hatch
   # it is empty, with one it is the probe-and-maybe-re-exec.
@@ -555,7 +551,6 @@ rec {
       fi
       echo "textfile check: ${check.user} cannot read ${check.unreadableAs}, running as root (read-only query)" >&2
     '';
-
 
   # ── The build-time gather (BOX-318) ───────────────────────────────────
   #
@@ -587,7 +582,8 @@ rec {
   # A timestamp rather than an age: if the check itself stops, the last
   # published stamp stays put and the age still grows.
   #
-  # The contract for a job, `kind` being e.g. "logs":
+  # The contract for a job, `kind` being e.g. "logs" (`archiveJob` below
+  # implements all of it):
   #   - on success only, write `date +%s` to `archiveStampFile kind`
   #     (`recordArchiveSuccess kind` does it atomically);
   #   - declare `my.observability.textfileChecks.archive-<kind> =
@@ -640,6 +636,74 @@ rec {
           echo 'archive_max_age_seconds{kind="${kind}"} ${toString maxAgeSeconds}'
         } | emit_textfile
       '';
+    };
+
+  # ── An archive job ────────────────────────────────────────────────────
+  #
+  # A module fragment for one job that writes to the archive share: the
+  # oneshot unit, its Persistent timer and its freshness check. Every archive
+  # job has the same shape, so it is written once:
+  #
+  #   - `RequiresMountsFor` the share (the mount, not just the automount), and
+  #     `WorkingDirectory` inside it, so the idle timeout cannot unmount it
+  #     mid-run and the job can never write to the local disk instead;
+  #   - root, low priority, the usual hardening (it writes the NFS share and
+  #     the root-owned stamp directory);
+  #   - the stamp moves in ExecStartPost, which systemd runs only after
+  #     ExecStart succeeded, and only if `verifySuccess` (shell) exits 0;
+  #   - `schedule` and `maxAgeSeconds` are given together, so how often a job
+  #     runs and how stale it may get are never decided in two places.
+  #
+  # Run only from the timer, never at boot: a backup per switch is not wanted.
+  archiveJob =
+    {
+      pkgs,
+      name,
+      kind,
+      description,
+      # Services the job reads from: required and ordered after.
+      needs,
+      execStart,
+      schedule,
+      maxAgeSeconds,
+      timeout,
+      environment ? { },
+      verifySuccess ? "",
+    }:
+    {
+      systemd.services.${name} = {
+        inherit description environment;
+        requires = needs;
+        after = needs;
+        unitConfig.RequiresMountsFor = [ archivePath ];
+        serviceConfig = {
+          Type = "oneshot";
+          WorkingDirectory = archivePath;
+          ExecStart = execStart;
+          ExecStartPost = pkgs.writeShellScript "${name}-record" ''
+            set -eu
+            ${verifySuccess}
+            ${recordArchiveSuccess kind}
+          '';
+          TimeoutStartSec = timeout;
+          Nice = 10;
+          IOSchedulingClass = "idle";
+          ProtectSystem = "full";
+          ProtectHome = true;
+          PrivateTmp = true;
+          NoNewPrivileges = true;
+        };
+      };
+      systemd.timers.${name} = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = schedule;
+          Persistent = true;
+        };
+      };
+      my.observability.textfileChecks."archive-${kind}" = archiveFreshnessCheck {
+        inherit kind maxAgeSeconds;
+      };
     };
 
   # ── Grafana datasource UIDs ───────────────────────────────────────────

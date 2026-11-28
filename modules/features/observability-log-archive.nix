@@ -61,16 +61,6 @@
       archiveDir = obs.archivePath;
       logsDir = "${archiveDir}/logs";
 
-      # When the export runs and how old its newest success may get before
-      # ArchiveOrBackupStale fires. Day-files are UTC days, so it runs 90
-      # minutes after a UTC day closes, leaving the agents' journal uploads
-      # time to land. 2 days is BOX-320's "no success in 2 days": one missed
-      # run is healed by the next (catch-up) before it fires; two in a row
-      # alert. The timer is Persistent, so a run missed while the host was off
-      # happens at the next boot.
-      schedule = "*-*-* 01:30:00 UTC";
-      maxAgeSeconds = 2 * 86400;
-
       # BOX-319's three years, plus a leap day. Each run deletes day-files
       # older than this, by the date in their path (not their mtime).
       retentionDays = 1096;
@@ -114,7 +104,7 @@
         # A PEM private key within one log line. journald splits a multi-line
         # write into lines, so a key printed to stdout is NOT caught; see the
         # runbook.
-        ''(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?P<secret>.*?)-----END [A-Z ]*PRIVATE KEY-----''
+        "(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?P<secret>.*?)-----END [A-Z ]*PRIVATE KEY-----"
       ];
 
       agentHosts = obs.agentHostsOf {
@@ -243,14 +233,22 @@
       };
     in
     {
-      config = lib.mkIf cfg.observabilityArchive {
-        systemd.services.observability-log-archive = {
+      config = lib.mkIf cfg.observabilityArchive (
+        obs.archiveJob {
+          inherit pkgs;
+          name = "observability-log-archive";
+          kind = "logs";
           description = "Export closed days of logs, redacted, to the storage2 archive";
-          requires = [ "victorialogs.service" ];
-          after = [ "victorialogs.service" ];
-          # As the metrics backup: require the mount itself, and sit in it so
-          # the idle timeout cannot expire it mid-run.
-          unitConfig.RequiresMountsFor = [ archiveDir ];
+          needs = [ "victorialogs.service" ];
+          # 90 minutes after a UTC day closes (day-files are UTC days), leaving
+          # the agents' journal uploads time to land. Stale after 2 days,
+          # BOX-320's "no success in 2 days": one missed run is healed by the
+          # next (catch-up) first, two in a row alert. A run missed while the
+          # host was off happens at the next boot (Persistent timer).
+          schedule = "*-*-* 01:30:00 UTC";
+          maxAgeSeconds = 2 * 86400;
+          execStart = lib.getExe exporter;
+          timeout = "2h";
           environment = {
             LOG_ARCHIVE_URL = vlUrl;
             LOG_ARCHIVE_DIR = logsDir;
@@ -258,35 +256,7 @@
             LOG_ARCHIVE_RETENTION_DAYS = toString retentionDays;
             LOG_ARCHIVE_CATCH_UP_DAYS = toString catchUpDays;
           };
-          serviceConfig = {
-            Type = "oneshot";
-            WorkingDirectory = archiveDir;
-            ExecStart = lib.getExe exporter;
-            ExecStartPost = pkgs.writeShellScript "observability-log-archive-record" (
-              obs.recordArchiveSuccess "logs"
-            );
-            TimeoutStartSec = "2h";
-            Nice = 10;
-            IOSchedulingClass = "idle";
-            ProtectSystem = "full";
-            ProtectHome = true;
-            PrivateTmp = true;
-            NoNewPrivileges = true;
-          };
-        };
-
-        systemd.timers.observability-log-archive = {
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnCalendar = schedule;
-            Persistent = true;
-          };
-        };
-
-        my.observability.textfileChecks.archive-logs = obs.archiveFreshnessCheck {
-          kind = "logs";
-          inherit maxAgeSeconds;
-        };
-      };
+        }
+      );
     };
 }
