@@ -662,17 +662,22 @@ rec {
   # Unmounting per job also means every run gets a fresh mount, so a storage2
   # reboot between runs cannot leave a stale handle behind.
   #
-  # Run with `+` (outside the unit's mount namespace), or it would unmount
-  # only the unit's private copy. A plain `umount`, not `systemctl stop`: if
-  # another job or a person is still in the share it fails with EBUSY and the
-  # share stays for them, where stopping the mount unit would stop that other
-  # job too. Only an NFS mount is unmounted, never the autofs point beneath it.
+  # It runs in PID 1's mount namespace (`nsenter -t 1 -m`). `+` alone is not
+  # enough: an ExecStopPost still runs in the unit's private namespace
+  # (ProtectSystem, PrivateTmp), where `umount` removes only the unit's own
+  # copy and the host's mount stays (seen on calamansi 2026-11-28). `+` is
+  # still needed for the privileges nsenter wants. A plain `umount`, not
+  # `systemctl stop`: if another job or a person is still in the share it
+  # fails with EBUSY and the share stays for them, where stopping the mount
+  # unit would stop that other job too. Only an NFS mount is unmounted, never
+  # the autofs point beneath it.
   archiveUnmount =
     pkgs:
     pkgs.writeShellScript "archive-unmount" ''
       cd /
-      if ${pkgs.util-linux}/bin/findmnt -n -t nfs,nfs4 --mountpoint ${archivePath} >/dev/null; then
-        ${pkgs.util-linux}/bin/umount ${archivePath} \
+      host() { ${pkgs.util-linux}/bin/nsenter -t 1 -m -- "$@"; }
+      if host ${pkgs.util-linux}/bin/findmnt -n -t nfs,nfs4 --mountpoint ${archivePath} >/dev/null; then
+        host ${pkgs.util-linux}/bin/umount ${archivePath} \
           || echo "archive share still in use; left mounted" >&2
       fi
     '';
