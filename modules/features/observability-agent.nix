@@ -285,16 +285,6 @@ _: {
           // {
             node-exporter.extraGroups = [ obs.textfileGroup ];
           };
-        # The same group again on the collector's unit. `extraGroups` alone lives
-        # in /etc/group, which a switch does not treat as a unit change, so a
-        # node_exporter already running when the group was added keeps its old
-        # group list until something restarts it. On calamansi that silently
-        # broke every textfile check from 2026-11-27 to 2026-11-28
-        # (`node_textfile_scrape_error 1`, "permission denied"). Naming it here
-        # puts it in the unit file, so adding it restarts the collector.
-        systemd.services.prometheus-node-exporter.serviceConfig.SupplementaryGroups = [
-          obs.textfileGroup
-        ];
 
         # Root-owned, group-writable by the checks' shared group, and NOT world
         # writable: an unrelated account still cannot create files here, so one
@@ -326,6 +316,15 @@ _: {
         # block, and the two spellings merged cleanly in git while failing to
         # evaluate.
         systemd.services = textfileCheckServices // {
+          # The same group again on the collector's unit. `extraGroups` alone lives
+          # in /etc/group, which a switch does not treat as a unit change, so a
+          # node_exporter already running when the group was added keeps its old
+          # group list until something restarts it. On calamansi that silently
+          # broke every textfile check from 2026-11-27 to 2026-11-28
+          # (`node_textfile_scrape_error 1`, "permission denied"). Naming it here
+          # puts it in the unit file, so adding it restarts the collector.
+          prometheus-node-exporter.serviceConfig.SupplementaryGroups = [ obs.textfileGroup ];
+
           prometheus-podman-exporter = lib.mkIf config.my.observabilityContainerMetrics {
             # ── Container metrics (BOX-331) ───────────────────────────────
             #
