@@ -12,7 +12,7 @@ On calamansi:
 ```sh
 sudo tcpdump -ni any udp port 514 -c 5          # packets, and their source address
 curl -s localhost:9429/metrics | grep -E 'vl_udp_requests_total|pending_data_bytes'
-curl -s localhost:9428/select/logsql/query --data-urlencode 'query=_time:1h remote_ip:=10.40.0.1' | head
+curl -s localhost:9428/select/logsql/query --data-urlencode 'query=_time:1h remote_ip:=10.40.0.234' | head
 curl -s localhost:9428/select/logsql/query --data-urlencode 'query=_time:1h remote_ip:=10.40.0.59' | head
 ```
 

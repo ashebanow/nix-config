@@ -691,7 +691,7 @@ let
   # recorded in the syslog module: a test that read them from
   # `my.observabilitySyslogSources` would agree with any typo in it.
   syslogPort = 514;
-  syslogGatewaySource = "10.40.0.1";
+  syslogUnifiSource = "10.40.0.234";
   syslogStorage2Source = "10.40.0.59";
 
   vlagentCfg = hostCfg.services.vlagent;
@@ -2065,10 +2065,10 @@ let
     {
       assertion =
         syslogAcceptedSources == [
-          syslogGatewaySource
+          syslogUnifiSource
           syslogStorage2Source
         ];
-      message = "UDP ${toString syslogPort} is not accepted from exactly the gateway (${syslogGatewaySource}) and storage2 (${syslogStorage2Source}); see result.syslogAcceptedSources.";
+      message = "UDP ${toString syslogPort} is not accepted from exactly the UniFi Cloud Key (${syslogUnifiSource}) and storage2 (${syslogStorage2Source}); see result.syslogAcceptedSources.";
     }
     {
       # Every rule naming the port is a per-source accept above or a

@@ -87,14 +87,14 @@
   # The syslog devices are *not* added here — see my.observabilitySyslogSources.
   my.observabilityHostAllowedSources = [ "10.40.0.87" ];
 
-  # CEF syslog from the UniFi gateway and storage2 (BOX-335). Separate from the
-  # list above on purpose: these devices get UDP 514 and nothing else. The
-  # gateway is listed by the address its packets *arrive from* — its interface
-  # on this subnet (`10.40.0.1`, calamansi's default route), not its
-  # `10.40.60.1` workstation-side address. See docs/network.md.
+  # CEF syslog from UniFi and storage2 (BOX-335). Separate from the list above
+  # on purpose: these devices get UDP 514 and nothing else. UniFi Network's
+  # SIEM export (gateway events included) is sent by the Cloud Key that runs
+  # the Network app, not by the gateway: verified with tcpdump on 2026-11-28.
+  # See docs/network.md.
   my.observabilitySyslog = true;
   my.observabilitySyslogSources = [
-    "10.40.0.1" # gateway
+    "10.40.0.234" # Cloud Key Gen2 Plus (UniFi Network; sends the site's CEF)
     "10.40.0.59" # storage2
   ];
 

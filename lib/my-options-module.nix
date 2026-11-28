@@ -488,7 +488,7 @@
     observabilitySyslogSources = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      example = lib.literalExpression ''[ "10.40.0.1" "10.40.0.59" ]'';
+      example = lib.literalExpression ''[ "10.40.0.234" "10.40.0.59" ]'';
       description = ''
         Single IP addresses allowed to send syslog to UDP 514: the UniFi
         gateway and storage2 (see `docs/network.md`). No CIDRs (asserted).
@@ -497,10 +497,9 @@
         TCP *ingest* ports to agent hosts, and the devices must not reach those,
         nor an agent host this one.
 
-        Write the address the packets actually **arrive from**, which for a
-        router is the address of the interface facing this host — the gateway
-        reaches calamansi as `10.40.0.1`, not by its `10.40.60.1` workstation-side
-        address. A wrong entry fails silently (the rule matches nothing), so the
+        Write the address the packets actually **arrive from**, which is not
+        always the device the events describe: UniFi Network's CEF export comes
+        from the Cloud Key running the Network app, not from the gateway. A wrong entry fails silently (the rule matches nothing), so the
         module asserts the list is non-empty and the on-host check is a
         `tcpdump -ni any udp port 514`.
       '';
