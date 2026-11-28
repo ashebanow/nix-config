@@ -516,10 +516,12 @@
       default = false;
       description = ''
         Archive this observability host's data to storage2: mount the archive
-        share (NFS, on demand) and run the weekly incremental `vmbackup` of
-        VictoriaMetrics into it. Each archive job publishes its freshness and
-        the generic `ArchiveOrBackupStale` rule watches all of them. See
-        `modules/features/observability-archive.nix`.
+        share (NFS, on demand) at `/mnt/archive`, and run the weekly
+        incremental `vmbackup` of VictoriaMetrics and the daily redacted log
+        export into it. Each archive job publishes its freshness and the
+        generic `ArchiveOrBackupStale` rule watches all of them. See
+        `modules/features/observability-archive.nix` and
+        `observability-log-archive.nix`.
 
         Requires `observabilityHost`.
       '';
@@ -531,55 +533,6 @@
         NFS export path on storage2 (`my.storage2Address`) holding the
         archive. It is created by hand on the NAS (BOX-333), so it has no
         default: the host sets it to what `showmount -e <storage2>` lists.
-      '';
-    };
-    observabilityArchivePath = lib.mkOption {
-      type = lib.types.str;
-      default = "/mnt/archive";
-      description = ''
-        Where the archive share is mounted. Each job writes its own
-        subdirectory: `vmbackup/` (metrics, BOX-336), `logs/` (BOX-337).
-        Jobs consume this option; none declares a mount of its own.
-      '';
-    };
-    observabilityArchiveIdleTimeout = lib.mkOption {
-      type = lib.types.str;
-      default = "10min";
-      description = ''
-        Idle time after which systemd unmounts the archive share
-        (`x-systemd.idle-timeout`). A running job cannot be cut off by it:
-        each job's unit sits in the mount point, which keeps it busy.
-      '';
-    };
-    observabilityMetricsBackupSchedule = lib.mkOption {
-      type = lib.types.str;
-      default = "Sun *-*-* 03:30:00";
-      description = ''
-        `OnCalendar=` for the weekly metrics backup (host time zone). The
-        timer is `Persistent`, so a run missed while the host was off happens
-        at the next boot. The freshness check allows a week plus a day before
-        `ArchiveOrBackupStale` fires; change both if this stops being weekly.
-      '';
-    };
-    observabilityLogArchiveSchedule = lib.mkOption {
-      type = lib.types.str;
-      default = "*-*-* 01:30:00 UTC";
-      description = ''
-        `OnCalendar=` for the daily log export (BOX-337). Day-files are UTC
-        days, so the default runs 90 minutes after a UTC day closes, leaving
-        the agents' journal uploads time to land. The timer is `Persistent`,
-        and each run also exports any missing day of the past week, so a run
-        missed while the host was off is caught up at the next boot. The
-        freshness check allows 2 days before `ArchiveOrBackupStale` fires.
-      '';
-    };
-    observabilityLogArchiveRetentionDays = lib.mkOption {
-      type = lib.types.ints.positive;
-      default = 1096;
-      description = ''
-        How long log day-files are kept on the archive share: BOX-319's three
-        years, plus a leap day. Each export run deletes day-files older than
-        this (by the date in their path, not their mtime).
       '';
     };
     observabilityHostAllowedSources = lib.mkOption {

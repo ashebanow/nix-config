@@ -4,7 +4,7 @@
 # Two layers, kept apart so the second archive job only adds a job:
 #
 #   shared       the NFS automount of storage2's export at
-#                `my.observabilityArchivePath`, the stamp directory
+#                `obs.archivePath` (/mnt/archive), the stamp directory
 #                (`obs.archiveStateDirectory`) and the generic
 #                `ArchiveOrBackupStale` rule (archive.rules.yaml)
 #
@@ -21,7 +21,7 @@
 # ## The mount
 #
 # `noauto` + `x-systemd.automount`: the NAS is mounted on first access and
-# released after `my.observabilityArchiveIdleTimeout`, so a NAS reboot is never
+# released after `idleTimeout` (below), so a NAS reboot is never
 # a boot failure or a stale handle on an always-open mount. NFSv3 because that
 # is all storage2's portmapper registers (rpcinfo, 2026-11-28). `soft` with a
 # bounded timeout so a vanished NAS fails the job (and alerts) instead of
@@ -56,8 +56,19 @@
       cfg = config.my;
       vm = config.services.victoriametrics;
 
-      archiveDir = cfg.observabilityArchivePath;
+      archiveDir = obs.archivePath;
       backupDir = "${archiveDir}/vmbackup";
+
+      # After this long with nothing using it, systemd unmounts the share. A
+      # running job cannot be cut off by it: each sits in the mount point.
+      idleTimeout = "10min";
+
+      # When the backup runs (host time zone) and how old its newest success
+      # may get before ArchiveOrBackupStale fires: a week plus a day, so one
+      # missed run is stale a day later. The timer is Persistent, so a run
+      # missed while the host was off happens at the next boot.
+      schedule = "Sun *-*-* 03:30:00";
+      maxAgeSeconds = 8 * 86400;
 
       # nixpkgs' module always passes -storageDataPath=/var/lib/<stateDir>.
       vmDataPath = "/var/lib/${vm.stateDir}";
@@ -88,7 +99,7 @@
           options = [
             "noauto"
             "x-systemd.automount"
-            "x-systemd.idle-timeout=${cfg.observabilityArchiveIdleTimeout}"
+            "x-systemd.idle-timeout=${idleTimeout}"
             "x-systemd.mount-timeout=30s"
             "_netdev"
             "nfsvers=3"
@@ -140,15 +151,14 @@
         systemd.timers.observability-metrics-backup = {
           wantedBy = [ "timers.target" ];
           timerConfig = {
-            OnCalendar = cfg.observabilityMetricsBackupSchedule;
+            OnCalendar = schedule;
             Persistent = true;
           };
         };
 
-        # A week plus a day: one missed run is stale a day later.
         my.observability.textfileChecks.archive-metrics = obs.archiveFreshnessCheck {
           kind = "metrics";
-          maxAgeSeconds = 8 * 86400;
+          inherit maxAgeSeconds;
         };
       };
     };

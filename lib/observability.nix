@@ -596,6 +596,12 @@ rec {
   #     and the stamp does not move.
   archiveStateDirectory = "/var/lib/observability-archive";
 
+  # Where the archive share is mounted (observability-archive.nix declares the
+  # mount). Each job writes its own subdirectory: `vmbackup/` (metrics),
+  # `logs/` (BOX-337). A constant, not an option: no host has a reason to move
+  # it, and every job reads it from here.
+  archivePath = "/mnt/archive";
+
   archiveStampFile = kind: "${archiveStateDirectory}/${kind}.last-success";
 
   # Shell snippet for a job's success path. Writes the stamp atomically so the

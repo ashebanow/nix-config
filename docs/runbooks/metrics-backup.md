@@ -25,7 +25,7 @@ storage2's archive share. Config: `modules/features/observability-archive.nix`.
 systemctl status mnt-archive.automount     # active (waiting)
 ls /mnt/archive                            # triggers the mount
 findmnt /mnt/archive                       # nfs, vers=3
-# wait my.observabilityArchiveIdleTimeout (10 min) with nothing using it:
+# wait the idle timeout (10 min) with nothing using it:
 findmnt /mnt/archive                       # only the autofs entry remains
 ```
 

@@ -784,7 +784,7 @@ let
   # Read from the committed calamansi: the mount, the backup unit and the
   # freshness check are properties of the real deployment. The stale rule is
   # exercised for behaviour, not just presence, by `archiveRuleTest` below.
-  archivePath = hostCfg.my.observabilityArchivePath;
+  archivePath = obsHelper.archivePath;
   archiveMount = hostCfg.fileSystems.${archivePath} or null;
   archiveMountOptions = if archiveMount == null then [ ] else archiveMount.options;
   backupService = hostCfg.systemd.services.observability-metrics-backup or { };
@@ -2158,16 +2158,16 @@ let
         archiveMount != null
         && archiveMount.fsType == "nfs"
         && archiveMount.device == "${hostCfg.my.storage2Address}:${hostCfg.my.observabilityArchiveExport}";
-      message = "calamansi has no NFS mount of storage2's archive export at my.observabilityArchivePath. The metrics backup would write to the local disk it is meant to survive.";
+      message = "calamansi has no NFS mount of storage2's archive export at obs.archivePath. The metrics backup would write to the local disk it is meant to survive.";
     }
     {
       assertion =
         lib.all (o: builtins.elem o archiveMountOptions) [
           "noauto"
           "x-systemd.automount"
-          "x-systemd.idle-timeout=${hostCfg.my.observabilityArchiveIdleTimeout}"
           "nfsvers=3"
-        ];
+        ]
+        && lib.any (lib.hasPrefix "x-systemd.idle-timeout=") archiveMountOptions;
       message = "The archive mount is not an idle-timeout automount over NFSv3 (noauto, x-systemd.automount, x-systemd.idle-timeout, nfsvers=3). BOX-336: the share mounts on access and unmounts when idle.";
     }
     {
@@ -2206,9 +2206,8 @@ let
     }
     {
       assertion =
-        (backupTimer.OnCalendar or null) == hostCfg.my.observabilityMetricsBackupSchedule
-        && (backupTimer.Persistent or false);
-      message = "The backup timer does not run on my.observabilityMetricsBackupSchedule with Persistent=true. Without Persistent, a calamansi that was off at backup time skips the week.";
+        (backupTimer.OnCalendar or null) != null && (backupTimer.Persistent or false);
+      message = "The backup timer has no OnCalendar schedule with Persistent=true. Without Persistent, a calamansi that was off at backup time skips the week.";
     }
 
     # Freshness: the check publishes when the newest backup succeeded and the
@@ -2272,8 +2271,8 @@ let
     {
       assertion =
         (logArchiveTimer.Persistent or false)
-        && (logArchiveTimer.OnCalendar or "") == (hostCfg.my.observabilityLogArchiveSchedule or null);
-      message = "The log export timer is not Persistent on my.observabilityLogArchiveSchedule. A day missed while calamansi was off would never be caught up at boot.";
+        && (logArchiveTimer.OnCalendar or null) != null;
+      message = "The log export timer has no OnCalendar schedule or is not Persistent. A day missed while calamansi was off would never be caught up at boot.";
     }
     {
       assertion = (logArchiveEnv.LOG_ARCHIVE_RETENTION_DAYS or "") == "1096";
