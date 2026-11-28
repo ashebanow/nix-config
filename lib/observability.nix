@@ -557,6 +557,19 @@ rec {
     '';
 
 
+  # ── The build-time gather (BOX-318) ───────────────────────────────────
+  #
+  # The hosts the observability host gathers rules, dashboards and redactions
+  # from: every host whose `observabilityAgent` flag is on. `selfHosts` is the
+  # committed flake's `nixosConfigurations`; `gatheredHosts` is the
+  # `my.observabilityGatheredHosts` test hook, which replaces it when non-empty.
+  # One function so every gather reads the same set.
+  agentHostsOf =
+    { gatheredHosts, selfHosts }:
+    lib.filterAttrs (_: host: host.config.my.observabilityAgent or false) (
+      if gatheredHosts == { } then selfHosts else gatheredHosts
+    );
+
   # ── Archive freshness (BOX-336; BOX-337 plugs in) ─────────────────────
   #
   # A job that writes to the archive (storage2) cannot report that it stopped

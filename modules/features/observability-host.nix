@@ -60,9 +60,9 @@
     let
       obs = import ../../lib/observability.nix { inherit lib; };
 
-      # The committed flake's hosts. Naming it once means every gather below
-      # reads the same set, and the reason it is `inputs.self` (see the
-      # dashboards comment) is written down in one place.
+      # Every gather (here, and the log archive's redactions) reads the same
+      # set through `obs.agentHostsOf`; why it is `inputs.self` is in the
+      # dashboards comment below.
       #
       # `my.observabilityGatheredHosts` is a **test hook**, and the only way to
       # prove the gather off-host: the acceptance criterion ("a rule declared on
@@ -71,11 +71,6 @@
       # `inputs.self`. A test replaces this with an attrset of extended hosts;
       # leaving it unset — the only thing any real host does — gathers
       # `inputs.self` exactly as before. It is never set in a host config.
-      allHosts =
-        if config.my.observabilityGatheredHosts == { } then
-          inputs.self.nixosConfigurations
-        else
-          config.my.observabilityGatheredHosts;
 
       # ── Dashboards gathered from every agent host ─────────────────────
       #
@@ -88,7 +83,10 @@
       # `inputs.self` rather than the flake-fixpoint `config`: by the time a
       # deferred module's `config` is being evaluated, the sibling hosts'
       # configurations are already complete, so reading them cannot recurse.
-      agentHosts = lib.filterAttrs (_: host: host.config.my.observabilityAgent or false) allHosts;
+      agentHosts = obs.agentHostsOf {
+        gatheredHosts = config.my.observabilityGatheredHosts;
+        selfHosts = inputs.self.nixosConfigurations;
+      };
 
       gatheredDashboards = lib.concatMapAttrs (
         hostName: host:
