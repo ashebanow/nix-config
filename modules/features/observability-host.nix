@@ -291,7 +291,7 @@
         name: dir: extraArgs:
         pkgs.runCommand name
           {
-            nativeBuildInputs = [ pkgs.victoriametrics ];
+            nativeBuildInputs = [ vmalertPackage ];
           }
           ''
             set -eu
@@ -304,6 +304,22 @@
               ln -s "$f" "$out/$(basename "$f")"
             done
           '';
+
+      # vmalert ships in the VictoriaMetrics package; both instances and the
+      # rule check use the one the store runs.
+      vmalertPackage = config.services.victoriametrics.package;
+
+      # Everything both vmalert instances share: alert state written back to
+      # VictoriaMetrics, the one Alertmanager, the evaluation cadence, and the
+      # link in every notification. Grafana is served at the tailnet root
+      # (Serve maps 443 to 127.0.0.1:3000 with no path prefix), so that is the
+      # dashboard a reader can actually open from the notification.
+      vmalertBaseArgs = [
+        "-remoteWrite.url=http://127.0.0.1:${toString config.my.observabilityIngestPort}"
+        "-notifier.url=http://127.0.0.1:${toString config.my.observabilityAlertmanagerPort}"
+        "-evaluationInterval=1m"
+        "-external.url=https://${config.my.accessTailnetName}.${config.my.observabilityTailnetDomain}"
+      ];
 
       metricsDatasourceArgs = [
         "-datasource.url=http://127.0.0.1:${toString config.my.observabilityIngestPort}"
@@ -995,22 +1011,20 @@
             DynamicUser = false;
             Restart = "always";
             RestartSec = 5;
-            ExecStart = lib.escapeShellArgs ([
-              "${pkgs.victoriametrics}/bin/vmalert"
-              "-rule=${ruleDir}/*.yaml"
-              "-datasource.url=http://127.0.0.1:${toString config.my.observabilityIngestPort}"
-              "-remoteWrite.url=http://127.0.0.1:${toString config.my.observabilityIngestPort}"
-              "-notifier.url=http://127.0.0.1:${toString config.my.observabilityAlertmanagerPort}"
-              "-evaluationInterval=1m"
-              "-httpListenAddr=127.0.0.1:${toString config.my.observabilityVmalertPort}"
-              # Grafana is served at the tailnet root (Serve maps 443 to
-              # 127.0.0.1:3000 with no path prefix), so this is the dashboard a
-              # reader can actually open from the notification.
-              "-external.url=https://${config.my.accessTailnetName}.${config.my.observabilityTailnetDomain}"
-              # Keep vmalert's own memory bounded; it only ever holds rule
-              # state, and a rule that needs more history is a recording rule.
-              "-memory.allowedPercent=40"
-            ]);
+            ExecStart = lib.escapeShellArgs (
+              [
+                "${vmalertPackage}/bin/vmalert"
+                "-rule=${ruleDir}/*.yaml"
+              ]
+              ++ metricsDatasourceArgs
+              ++ vmalertBaseArgs
+              ++ [
+                "-httpListenAddr=127.0.0.1:${toString config.my.observabilityVmalertPort}"
+                # Keep vmalert's own memory bounded; it only ever holds rule
+                # state, and a rule that needs more history is a recording rule.
+                "-memory.allowedPercent=40"
+              ]
+            );
           };
         };
 
@@ -1049,14 +1063,12 @@
             RestartSec = 5;
             ExecStart = lib.escapeShellArgs (
               [
-                "${pkgs.victoriametrics}/bin/vmalert"
+                "${vmalertPackage}/bin/vmalert"
                 "-rule=${logRuleDir}/*.yaml"
               ]
               ++ logsDatasourceArgs
+              ++ vmalertBaseArgs
               ++ [
-                "-remoteWrite.url=http://127.0.0.1:${toString config.my.observabilityIngestPort}"
-                "-notifier.url=http://127.0.0.1:${toString config.my.observabilityAlertmanagerPort}"
-                "-evaluationInterval=1m"
                 # vmalert evaluates at `now - evalDelay`, aligned down to the
                 # interval. The 30s default compensates for VictoriaMetrics'
                 # ingest delay, which VictoriaLogs does not have (upstream's
@@ -1065,7 +1077,6 @@
                 # first evaluation after it arrives.
                 "-rule.evalDelay=5s"
                 "-httpListenAddr=127.0.0.1:${toString vmalertLogsPort}"
-                "-external.url=https://${config.my.accessTailnetName}.${config.my.observabilityTailnetDomain}"
                 "-memory.allowedPercent=20"
               ]
             );
