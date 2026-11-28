@@ -735,16 +735,17 @@ let
       pkgs = flake.nixosConfigurations.calamansi.pkgs;
       testFile = pkgs.writeText "archive-rules-test.yaml" (
         builtins.toJSON {
-          rule_files = [ "${archiveRulesFile}" ];
+          rule_files = [ "rules.yaml" ];
           evaluation_interval = "1m";
           tests = [
             {
               interval = "1m";
               input_series = [
-                # Last success at t=60s, allowed age 1h: stale from ~t=61m.
+                # vmalert-tool's clock starts at 2000-01-01T00:00:00Z (946684800),
+                # not 0. Last success at that start, allowed age 1h: stale from 1h.
                 {
                   series = ''archive_last_success_timestamp_seconds{kind="metrics",instance="calamansi"}'';
-                  values = "60+0x180";
+                  values = "946684800+0x180";
                 }
                 {
                   series = ''archive_max_age_seconds{kind="metrics",instance="calamansi"}'';
@@ -753,7 +754,7 @@ let
                 # Same stamp, but a 2-day allowance: must stay quiet throughout.
                 {
                   series = ''archive_last_success_timestamp_seconds{kind="logs",instance="calamansi"}'';
-                  values = "60+0x180";
+                  values = "946684800+0x180";
                 }
                 {
                   series = ''archive_max_age_seconds{kind="logs",instance="calamansi"}'';
@@ -772,6 +773,7 @@ let
               alert_rule_test = [
                 {
                   eval_time = "30m";
+                  groupname = "archive-freshness";
                   alertname = "ArchiveOrBackupStale";
                   exp_alerts = [
                     {
@@ -785,6 +787,7 @@ let
                 }
                 {
                   eval_time = "2h";
+                  groupname = "archive-freshness";
                   alertname = "ArchiveOrBackupStale";
                   exp_alerts = [
                     {
@@ -809,9 +812,18 @@ let
         }
       );
     in
-    pkgs.runCommand "archive-rules-unittest" { nativeBuildInputs = [ pkgs.victoriametrics ]; } ''
+    pkgs.runCommand "archive-rules-unittest" {
+      nativeBuildInputs = [
+        pkgs.victoriametrics
+        pkgs.yq-go
+      ];
+    } ''
       cd "$TMPDIR"
-      if vmalert-tool unittest --files ${testFile} > log 2>&1; then
+      # The expression and labels are under test; annotations are prose that
+      # vmalert-tool would otherwise insist on matching verbatim.
+      yq 'del(.. | .annotations?)' ${archiveRulesFile} > rules.yaml
+      cp ${testFile} test.yaml
+      if vmalert-tool unittest --files test.yaml > log 2>&1; then
         echo pass > $out
       else
         { echo fail; cat log; } > $out
@@ -1095,6 +1107,7 @@ let
       # accumulation.
       assertion =
         committedRuleFiles == [
+          "calamansi-archive.0.yaml"
           "calamansi-storage2.0.yaml"
           "generic.0.yaml"
           "generic.1.yaml"
