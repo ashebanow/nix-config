@@ -723,6 +723,30 @@ let
   ];
   allAlertNames = builtins.concatMap alertNamesIn committedRuleFiles;
 
+  # ── BOX-346: no unified-alerting panels without unified alerting ─────
+  #
+  # Grafana's `alertlist` panel reads Grafana's *own* alerting APIs
+  # (/api/prometheus/grafana/..., /api/alertmanager/grafana/...), even when it
+  # is pointed at an external Alertmanager. `unified_alerting.enabled = false`
+  # removes those routes, so an alertlist on this host renders an error or an
+  # empty list while alerts are firing. vmalert is the engine (BOX-329) and it
+  # writes `ALERTS` into VictoriaMetrics, which is what an alert panel reads
+  # instead. Every feature dashboard is checked (prebuilts are vendored
+  # upstream bytes, not ours to shape), and row-nested panels are included.
+  unifiedAlertingEnabled = hostCfg.services.grafana.settings.unified_alerting.enabled or true;
+  allPanelsIn = panels: builtins.concatMap (p: [ p ] ++ allPanelsIn (p.panels or [ ])) panels;
+  featureDashboardFiles = builtins.filter (
+    f: !lib.hasPrefix "prebuilt-" f && lib.hasSuffix ".json" f
+  ) dashboardFiles;
+  alertlistDashboardFiles = builtins.filter (
+    f:
+    builtins.any (p: (p.type or "") == "alertlist") (
+      allPanelsIn
+        (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"))).panels or [ ]
+    )
+  ) featureDashboardFiles;
+  overviewFiringNow = builtins.head overviewPanels;
+
   # ── BOX-335: network-device syslog ──────────────────────────────────
   #
   # The UniFi gateway and storage2 cannot run an agent, so they send CEF over
@@ -2062,8 +2086,8 @@ let
       message = "The Overview has no `ds_prometheus` templating variable. Every panel must bind through it, exactly as Node Exporter Full does, or the dashboard needs rewriting whenever the datasource UID changes.";
     }
     {
-      assertion = builtins.all (ds: ds == "\${ds_prometheus}" || ds == "alertmanager") overviewDatasources;
-      message = "An Overview panel or target binds to a datasource other than \${ds_prometheus} (metrics) or the fixed `alertmanager` uid (the \"Firing now\" panel). A hardcoded ${overallDatasourceUid} would break on a datasource rename and render empty, which reads as \"no data yet\".";
+      assertion = builtins.all (ds: ds == "\${ds_prometheus}") overviewDatasources;
+      message = "An Overview panel or target binds to a datasource other than \${ds_prometheus}. A hardcoded ${overallDatasourceUid} would break on a datasource rename and render empty, which reads as \"no data yet\".";
     }
     {
       assertion = !lib.hasInfix "\"uid\": \"${overallDatasourceUid}\"" overviewText;
@@ -2085,10 +2109,21 @@ let
       message = "The Overview has no panels at all. Every grid assertion above then passes vacuously, which is why this one exists.";
     }
     {
-      # The first panel is the alert list, which is BOX-322's "firing alerts"
-      # first line and the only thing on the page that requires action.
-      assertion = (builtins.head overviewPanels).type == "alertlist";
-      message = "The Overview does not start with the firing-alert list. That is the one line of BOX-322's overview that a human must act on.";
+      # The first panel is the firing-alert list, which is BOX-322's "firing
+      # alerts" first line and the only thing on the page that requires action.
+      # BOX-346: it reads vmalert's `ALERTS` series from VictoriaMetrics, not
+      # Grafana's alerting APIs, which do not exist on this host.
+      assertion =
+        overviewFiringNow.title or "" == "Firing now"
+        && overviewFiringNow.type or "" == "table"
+        && builtins.any (t: lib.hasInfix "ALERTS{" (t.expr or "")) (overviewFiringNow.targets or [ ]);
+      message = "The Overview does not start with the \"Firing now\" table over vmalert's ALERTS series. That is the one line of BOX-322's overview that a human must act on.";
+    }
+    {
+      # BOX-346: an `alertlist` panel needs Grafana's unified alerting, which
+      # is off here because vmalert is the only alert engine (BOX-329).
+      assertion = unifiedAlertingEnabled || alertlistDashboardFiles == [ ];
+      message = "A feature dashboard (${lib.concatStringsSep ", " alertlistDashboardFiles}) uses an `alertlist` panel while Grafana's unified_alerting is disabled. That panel reads Grafana's own alerting APIs, which return 404 here, so it shows an error or an empty list while alerts fire. Read vmalert's ALERTS series from VictoriaMetrics instead.";
     }
 
     # A status panel colours on the same series or threshold its alert fires
@@ -2503,8 +2538,14 @@ let
     nodeExporterFullFacts = nodeExporterFullFacts;
     storage2DashboardUid = storage2DashboardJson.uid;
     storage2DashboardTitle = storage2DashboardJson.title;
+    # BOX-346: feature dashboards carrying an `alertlist` panel (must be empty
+    # while unified alerting is off).
     storage2Job = storage2Job;
     storage2ExporterJob = storage2ExporterJob;
+
+    # ── BOX-346 output ──
+    alertlistDashboardFiles = alertlistDashboardFiles;
+    unifiedAlertingEnabled = unifiedAlertingEnabled;
 
     # ── Seam 3 output ──
     localRemoteWrite = cfg.services.vmagent.remoteWrite.url;
