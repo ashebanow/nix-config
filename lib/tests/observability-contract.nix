@@ -1894,6 +1894,29 @@ let
       message = "The bifrost dashboard has fewer than five panels, so it cannot show size, rows, oldest-row age and growth together (BOX-207's list).";
     }
 
+    # ── BOX-345: the operator's Grafana role ────────────────────────────
+
+    # Auth-proxy sign-up creates the operator's account, and Grafana gives an
+    # auto-signed-up user `users.auto_assign_org_role` — Viewer by default.
+    # With `disable_initial_admin_creation` there is no built-in admin to
+    # promote anyone from the UI, so a Viewer default leaves the host with no
+    # admin at all. Serve admits only the tailnet, which is what makes Admin
+    # the safe default here.
+    {
+      assertion = hostCfg.services.grafana.settings.users.auto_assign_org_role or null == "Admin";
+      message = "Grafana's users.auto_assign_org_role is not \"Admin\". Auth-proxy sign-ups would get Grafana's default Viewer role and, with no built-in admin, nobody could promote them (BOX-345).";
+    }
+    {
+      assertion = hostCfg.services.grafana.settings.users.allow_sign_up or null == false;
+      message = "Grafana's users.allow_sign_up is not false. The Admin auto-assign role must apply only to auth-proxy sign-ups through Serve, never to a self-service sign-up form (BOX-345).";
+    }
+    {
+      assertion =
+        hostCfg.services.grafana.settings."auth.proxy".auto_sign_up or null == true
+        && hostCfg.services.grafana.settings.security.disable_initial_admin_creation or null == true;
+      message = "Grafana's auth-proxy auto sign-up or disable_initial_admin_creation changed. BOX-345's Admin auto-assign role was reasoned against exactly that pair; revisit it before changing either.";
+    }
+
     # ── BOX-338: the Overview home dashboard ────────────────────────────
 
     # It is reachable, and it is the page Grafana opens on. Both halves are
