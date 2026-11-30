@@ -416,8 +416,9 @@
         users.groups.vmalert = { };
 
         # Alertmanager keeps state at --storage.path /var/lib/alertmanager, so the
-        # static user must own it; with DynamicUser systemd managed that and the
-        # directory ownership was implicit.
+        # static user must own it. The unit runs as this user (`User=` on the
+        # alertmanager service below) and nixpkgs' `StateDirectory=alertmanager`
+        # hands it the directory on every start.
         users.users.alertmanager = {
           isSystemUser = true;
           group = "alertmanager";
@@ -425,9 +426,6 @@
           description = "Prometheus Alertmanager (BOX-329)";
         };
         users.groups.alertmanager = { };
-        systemd.tmpfiles.rules = [
-          "d /var/lib/alertmanager 0750 alertmanager alertmanager -"
-        ];
 
         # A dashboard key declared by two hosts would silently shadow one of them
         # in the link farm above, which looks exactly like "that host's dashboard
@@ -846,11 +844,25 @@
           after = [ "network-online.target" ];
           # Alertmanager's unit runs `secretspec` in its preStart, so it resolves
           # a uid and needs NSS — which fails under DynamicUser (the exporter in
-          # storage2.nix documents the strace evidence). nixpkgs already declares
-          # the `alertmanager` user when this is false, so no user is added here.
-          # `mkForce` because the nixpkgs module sets this with mkDefault and the
-          # override must win regardless of module ordering.
+          # storage2.nix documents the strace evidence). `mkForce` because the
+          # nixpkgs module sets this with mkDefault and the override must win
+          # regardless of module ordering.
+          #
+          # Turning DynamicUser off is not enough on its own: nixpkgs' unit
+          # names no `User=`, because DynamicUser supplied one, so without the
+          # two lines below systemd ran Alertmanager as **root with every
+          # capability dropped**. A tmpfiles rule meanwhile chowned the state
+          # directory to `alertmanager` 0750 on each switch, which capless root
+          # cannot write, while `StateDirectory=` chowned it back to root on each
+          # restart. Every 15-minute snapshot failed with "permission denied",
+          # so silences and the notification log were lost on every restart and
+          # still-firing alerts were re-sent. With `User=` set, StateDirectory is
+          # the one thing that owns the directory, and it chowns any root-owned
+          # leftovers on first start.
           serviceConfig.DynamicUser = lib.mkForce false;
+          serviceConfig.User = "alertmanager";
+          serviceConfig.Group = "alertmanager";
+          serviceConfig.StateDirectoryMode = "0750";
           path = [
             pkgs.secretspec
             pkgs.bws
