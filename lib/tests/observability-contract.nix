@@ -2206,7 +2206,8 @@ let
     {
       # nixpkgs builds the binaries with a bare `version="1.154.1"`, while the
       # vendored dashboards pick their `job` variable with
-      # `vm_app_version{version=~"victoria-metrics-.*"}` / `"^vmagent.*"` (the
+      # `vm_app_version{version=~"victoria-metrics-.*"}` / `"^vmagent.*"` /
+      # `"^vmalert.*"` (the
       # upstream release builds' format). Without the prefix the variable
       # resolves to nothing even when the job is scraped.
       assertion =
@@ -2229,8 +2230,12 @@ let
               job = "vmagent";
               prefix = "vmagent-";
             }
+            {
+              job = "vmalert";
+              prefix = "vmalert-";
+            }
           ];
-      message = "The victoriametrics/vmagent jobs do not prefix vm_app_version's `version` label the way the vendored dashboards' `job` variables expect, so those dashboards stay empty.";
+      message = "The victoriametrics/vmagent/vmalert jobs do not prefix vm_app_version's `version` label the way the vendored dashboards' `job` variables expect, so those dashboards stay empty.";
     }
 
     # ── BOX-336: the archive share and the weekly metrics backup ─────────

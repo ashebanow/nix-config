@@ -146,7 +146,7 @@ _: {
             job_name = "vmagent";
             static_configs = [ { targets = [ vmagentListenAddress ]; } ];
             relabel_configs = [ (obs.rewriteInstanceTo config.my.hostName) ];
-            metric_relabel_configs = [ (vmVersionPrefix "vmagent-") ];
+            metric_relabel_configs = [ (obs.prefixVmAppVersion "vmagent-") ];
           }
         ]
         ++ obs.renderScrapeConfigs config.my.observability.scrapeTargets;
@@ -155,23 +155,6 @@ _: {
       # Where vmagent serves its own metrics. One value for both the listen
       # flag and the self-scrape job, so they cannot point at different ports.
       vmagentListenAddress = "127.0.0.1:8429";
-
-      # nixpkgs builds VictoriaMetrics' binaries with a bare version string
-      # (`vm_app_version{version="1.154.1"}`, measured on calamansi
-      # 2026-11-30), while the vendored dashboards select their `job` variable
-      # with the upstream release format: `version=~"^vmagent.*"`,
-      # `version=~"victoria-metrics-.*"`. Prefixing at scrape time makes the
-      # dashboards resolve unchanged. Only a version that starts with a digit
-      # is touched, so an upstream-format build passes through as-is.
-      vmVersionPrefix = prefix: {
-        source_labels = [
-          "__name__"
-          "version"
-        ];
-        regex = "vm_app_version;([0-9].*)";
-        target_label = "version";
-        replacement = "${prefix}$1";
-      };
 
       # ── Textfile checks (BOX-332) ────────────────────────────────────
       #
