@@ -681,6 +681,13 @@ let
   ];
   allAlertNames = builtins.concatMap alertNamesIn committedRuleFiles;
 
+  # BOX-351: the GPU temperature panel, by title. Every hwmon sensor is named
+  # `tempN`, so a `sensor=` filter matches every chip on every host — it read a
+  # calamansi NVMe drive. Only a join to the chip's name narrows it to a GPU.
+  overviewGpuTempExprs = builtins.concatMap (p: map (t: t.expr or "") (p.targets or [ ])) (
+    builtins.filter (p: p.title or "" == "GPU temperature") overviewPanels
+  );
+
   # ── BOX-335: network-device syslog ──────────────────────────────────
   #
   # The UniFi gateway and storage2 cannot run an agent, so they send CEF over
@@ -2045,6 +2052,20 @@ let
     {
       assertion = lib.all (n: builtins.elem n allAlertNames) overviewAlertBoundNames;
       message = "A rule the Overview's status panels mirror (${lib.concatStringsSep ", " overviewAlertBoundNames}) is not among the committed alert names. Either a rule was renamed and the dashboard kept the old shape, or the panel was written against something that never existed.";
+    }
+
+    # BOX-351: the GPU temperature panel reads only an amdgpu chip, and a
+    # missing reading stays missing rather than becoming a cool-looking zero.
+    {
+      assertion =
+        overviewGpuTempExprs != [ ]
+        && lib.all (
+          e:
+          lib.hasInfix "node_hwmon_chip_names{chip_name=\"amdgpu\"}" e
+          && lib.hasInfix "group_left(chip_name)" e
+          && !lib.hasInfix "vector(0)" e
+        ) overviewGpuTempExprs;
+      message = "The Overview's GPU temperature panel does not join node_hwmon_temp_celsius to node_hwmon_chip_names{chip_name=\"amdgpu\"} (or falls back to vector(0)). Without the chip join it reads the hottest sensor of any kind on any host — BOX-351 found it showing a calamansi NVMe drive.";
     }
 
     # ── BOX-335: the receiver ───────────────────────────────────────
