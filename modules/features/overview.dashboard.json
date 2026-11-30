@@ -485,7 +485,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
           "editorMode": "code",
-          "expr": "sum(llamacpp:requests_deferred{job=~\"llama-.*\"}) or vector(0)",
+          "expr": "sum(llamacpp:requests_deferred{job=~\"llama-.*\"})",
           "instant": true,
           "legendFormat": "deferred",
           "refId": "A"
