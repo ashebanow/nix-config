@@ -654,11 +654,19 @@
           #     string keeps the literal "admin" default out of the store, which
           #     is what that line existed to prevent, without failing to boot.
           #
+          #     It is spelled as an `$__env{}` reference to a variable nothing
+          #     sets. Unlike the file expander, Grafana's env expander returns
+          #     "" for an unset variable rather than failing. A bare "" also
+          #     works, but nixpkgs' plaintext check accepts only "admin" or a
+          #     file/env reference, so it printed "Grafana passwords will be
+          #     stored as plaintext in the Nix store!" on every build, about a
+          #     password that does not exist.
+          #
           # The first identity through Serve becomes Grafana's admin, which is
           # the operator. There is deliberately no option to set a real
           # password, and no secret to store, rotate or leak.
           settings.security.disable_initial_admin_creation = true;
-          settings.security.admin_password = "";
+          settings.security.admin_password = "$__env{GRAFANA_ADMIN_PASSWORD_UNSET}";
 
           # ── The home dashboard (BOX-338) ───────────────────────────
           #
