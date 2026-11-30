@@ -668,13 +668,11 @@ let
   overviewSectionWidth = 24;
   overviewGridWidth = 24;
 
-  # `repeat` is the phone-hostile feature this dashboard deliberately leans on
-  # instead of fixed per-host panels: a `repeat: "host"` panel is rendered once
-  # per value, each at its declared width, so one definition covers every host
-  # and the grid math above holds for each copy. A panel that repeated *across*
-  # (`repeatDirection: "v"`) would stack full-width copies, which is fine, but
-  # an unrepeated wide panel is not — hence the width bounds are checked on the
-  # declared `gridPos` regardless.
+  # The Hosts panels cover every host with one multi-series stat each (one
+  # value per instance, BOX-347) rather than a `repeat`, so the declared
+  # `gridPos` is the rendered one. Should a panel ever `repeat`, each copy keeps
+  # its declared width, so the bounds below still hold per copy — hence they
+  # are checked on the declared `gridPos` regardless.
   overviewWidePanels = builtins.filter (
     p:
     let
@@ -697,6 +695,38 @@ let
   );
 
   overallDatasourceUid = obsHelper.datasourceUids.victoriaMetrics;
+
+  # ── BOX-347: every variable a query uses is one the dashboard defines ──
+  #
+  # Grafana sends an undefined `$host` to the datasource *unexpanded*, so
+  # `instance=~"$host"` is a regex that matches nothing and the panel reads
+  # "no data" — indistinguishable from a host that stopped reporting. The same
+  # holds for a `repeat` naming a missing variable: the panel just renders once.
+  # So for each of our own dashboards (the prebuilts are vendored, not ours),
+  # every `$var` / `${var}` / `${var:fmt}` in a target `expr`, and every
+  # `repeat`, must name a `templating` variable. Grafana's own `$__…` globals
+  # ($__interval, $__rate_interval, $__range, …) are defined by Grafana itself.
+  featureDashboardFiles = ourDashboardFiles ++ lib.optional (builtins.elem overviewFile dashboardFiles) overviewFile;
+  flattenPanels = panels: builtins.concatMap (p: [ p ] ++ flattenPanels (p.panels or [ ])) panels;
+  varsInExpr =
+    expr:
+    map builtins.head (
+      builtins.filter builtins.isList (builtins.split "\\$\\{?([A-Za-z_][A-Za-z0-9_]*)" expr)
+    );
+  undefinedDashboardVars = builtins.concatMap (
+    f:
+    let
+      d = builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"));
+      panels = flattenPanels (d.panels or [ ]);
+      defined = map (v: v.name) (d.templating.list or [ ]);
+      used =
+        builtins.concatMap (p: builtins.concatMap (t: varsInExpr (t.expr or "")) (p.targets or [ ])) panels
+        ++ builtins.filter (r: builtins.isString r && r != "") (map (p: p.repeat or "") panels);
+    in
+    map (v: "${f}: \$${v}") (
+      builtins.filter (v: !lib.hasPrefix "__" v && !builtins.elem v defined) (lib.unique used)
+    )
+  ) featureDashboardFiles;
 
   overviewText = builtins.toJSON overviewDashboard;
 
@@ -734,14 +764,11 @@ let
   # instead. Every feature dashboard is checked (prebuilts are vendored
   # upstream bytes, not ours to shape), and row-nested panels are included.
   unifiedAlertingEnabled = hostCfg.services.grafana.settings.unified_alerting.enabled or true;
-  allPanelsIn = panels: builtins.concatMap (p: [ p ] ++ allPanelsIn (p.panels or [ ])) panels;
-  featureDashboardFiles = builtins.filter (
-    f: !lib.hasPrefix "prebuilt-" f && lib.hasSuffix ".json" f
-  ) dashboardFiles;
+  # `featureDashboardFiles` and `flattenPanels` are the BOX-347 helpers above.
   alertlistDashboardFiles = builtins.filter (
     f:
     builtins.any (p: (p.type or "") == "alertlist") (
-      allPanelsIn
+      flattenPanels
         (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"))).panels or [ ]
     )
   ) featureDashboardFiles;
@@ -2092,6 +2119,18 @@ let
     {
       assertion = !lib.hasInfix "\"uid\": \"${overallDatasourceUid}\"" overviewText;
       message = "The Overview hardcodes the VictoriaMetrics datasource uid somewhere. It must go through the ds_prometheus variable.";
+    }
+    # BOX-347: a query variable nobody defined reaches VictoriaMetrics as a
+    # literal `$name` and the panel silently reads "no data".
+    {
+      assertion = undefinedDashboardVars == [ ];
+      message = "A feature dashboard's query or `repeat` uses a variable its `templating` does not define (${lib.concatStringsSep ", " undefinedDashboardVars}). Grafana passes it through unexpanded, so the panel matches nothing and reads \"no data\".";
+    }
+    {
+      # Without this the check above passes vacuously if the gather ever drops
+      # the files it walks.
+      assertion = builtins.length featureDashboardFiles >= 5;
+      message = "Fewer than five feature dashboards (overview, containers, llm, bifrost, storage2) were found in Grafana's provider directory, so the undefined-variable check above is not looking at them.";
     }
 
     # The narrow grid, numerically. This is the closest a Nix eval can get to
