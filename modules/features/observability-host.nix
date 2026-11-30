@@ -580,19 +580,15 @@
           # Grafana's defaults — login is the identity, and a name/email header
           # would be a second source of truth for the same user.
           #
-          # There is no admin password anywhere and no secret exists for one.
-          # The operator's admin rights come from `users.auto_assign_org_role`
-          # below: every account auth-proxy auto-signs-up is an org Admin. That
-          # is safe only because Serve is the sole way in and Serve admits only
-          # the tailnet — nothing to store, rotate or leak.
+          # There is no admin password anywhere and no secret exists for one:
+          # admin rights come from `settings.users` below — nothing to store,
+          # rotate or leak.
           settings."auth.proxy" = {
             enabled = true;
             header_name = "Tailscale-User-Login";
             header_property = "username";
-            # A tailnet login seen for the first time gets an account, with
-            # the role `users.auto_assign_org_role` names (Admin, below). Being
-            # the tailnet's owner or admin plays no part: Serve passes only the
-            # login, never a role.
+            # A first-time tailnet login gets an account; its role comes from
+            # `settings.users` below. Serve passes only the login, never a role.
             auto_sign_up = true;
             sync_ttl = 60;
             whitelist = "";
@@ -607,8 +603,9 @@
           # admits only the tailnet.
           #
           # `allow_sign_up = false` keeps that rule scoped to auth-proxy sign-up:
-          # it turns off Grafana's own self-service sign-up form, so there is no
-          # second route to an auto-assigned Admin account.
+          # it keeps Grafana's own self-service sign-up form off (the nixpkgs
+          # default, pinned here), so there is no second route to an
+          # auto-assigned Admin account.
           #
           # This applies only to accounts created *after* it is deployed. An
           # account that already exists keeps its role; promoting one is the
@@ -646,8 +643,8 @@
           #     stored as plaintext in the Nix store!" on every build, about a
           #     password that does not exist.
           #
-          # Admin rights come from `users.auto_assign_org_role` above, not from
-          # a built-in account. There is deliberately no option to set a real
+          # Admin rights come from `settings.users` above, not from a built-in
+          # account. There is deliberately no option to set a real
           # password, and no secret to store, rotate or leak.
           settings.security.disable_initial_admin_creation = true;
           settings.security.admin_password = "$__env{GRAFANA_ADMIN_PASSWORD_UNSET}";

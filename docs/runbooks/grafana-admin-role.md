@@ -38,8 +38,8 @@ repeated.
 ## Steps (on calamansi)
 
 Grafana must be **stopped** while its database is edited. Every `sqlite3` call
-runs **as the `grafana` user**: SQLite creates `-wal`/`-shm` sidecars owned by
-whoever opens the file. A root-owned sidecar would make Grafana fail with
+runs **as the `grafana` user**: SQLite creates a `-journal` sidecar (Grafana
+runs with `wal=false`) owned by whoever writes the file. A root-owned sidecar would make Grafana fail with
 `attempt to write a readonly database` on its next start. Bifrost broke on
 lumquat for exactly this reason.
 
