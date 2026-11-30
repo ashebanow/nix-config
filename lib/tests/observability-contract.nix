@@ -2166,27 +2166,37 @@ let
     # *VictoriaMetrics - single-node* and *- vmagent* dashboards and the
     # Overview's *Metrics store* panel (`up{job="victoriametrics"}`) were empty.
     {
-      assertion =
-        builtins.elem "victoriametrics" jobNames
-        && builtins.elem "127.0.0.1:${toString cfg.my.observabilityIngestPort}" (
-          builtins.head (jobNamed "victoriametrics").static_configs
-        ).targets;
+      assertion = builtins.any (
+        j:
+        j.job_name == "victoriametrics"
+        && builtins.any (
+          sc: builtins.elem "127.0.0.1:${toString cfg.my.observabilityIngestPort}" sc.targets
+        ) j.static_configs
+      ) scrapeConfigs;
       message = "calamansi's agent does not scrape VictoriaMetrics' own /metrics under job \"victoriametrics\" on loopback. The Overview's Metrics store panel and the VictoriaMetrics dashboard are empty.";
     }
     {
       # Every agent host, not only the observability host: lumquat's vmagent
       # is the one whose silence would otherwise go unnoticed. The target must
       # be the address vmagent actually listens on.
-      assertion = builtins.all (
-        host:
-        let
-          jobs = builtins.filter (j: j.job_name == "vmagent") host.services.vmagent.prometheusConfig.scrape_configs;
-        in
-        jobs != [ ]
-        && builtins.any (
-          t: builtins.elem "-httpListenAddr=${t}" host.services.vmagent.extraArgs
-        ) (builtins.head (builtins.head jobs).static_configs).targets
-      ) [ cfg lumquat ];
+      assertion =
+        builtins.all
+          (
+            host:
+            let
+              jobs = builtins.filter (
+                j: j.job_name == "vmagent"
+              ) host.services.vmagent.prometheusConfig.scrape_configs;
+            in
+            jobs != [ ]
+            && builtins.any (
+              t: builtins.elem "-httpListenAddr=${t}" host.services.vmagent.extraArgs
+            ) (builtins.head (builtins.head jobs).static_configs).targets
+          )
+          [
+            cfg
+            lumquat
+          ];
       message = "An agent host does not scrape its own vmagent under job \"vmagent\" at the address in -httpListenAddr. The vmagent dashboard is empty and a stalled collector is invisible.";
     }
     {
@@ -2199,15 +2209,27 @@ let
       # `vm_app_version{version=~"victoria-metrics-.*"}` / `"^vmagent.*"` (the
       # upstream release builds' format). Without the prefix the variable
       # resolves to nothing even when the job is scraped.
-      assertion = builtins.all (
-        { job, prefix }:
-        builtins.any (
-          r: (r.target_label or "") == "version" && lib.hasPrefix prefix (r.replacement or "")
-        ) ((jobNamed job).metric_relabel_configs or [ ])
-      ) [
-        { job = "victoriametrics"; prefix = "victoria-metrics-"; }
-        { job = "vmagent"; prefix = "vmagent-"; }
-      ];
+      assertion =
+        builtins.all
+          (
+            { job, prefix }:
+            builtins.any (
+              j:
+              builtins.any (
+                r: (r.target_label or "") == "version" && lib.hasPrefix prefix (r.replacement or "")
+              ) (j.metric_relabel_configs or [ ])
+            ) (builtins.filter (j: j.job_name == job) scrapeConfigs)
+          )
+          [
+            {
+              job = "victoriametrics";
+              prefix = "victoria-metrics-";
+            }
+            {
+              job = "vmagent";
+              prefix = "vmagent-";
+            }
+          ];
       message = "The victoriametrics/vmagent jobs do not prefix vm_app_version's `version` label the way the vendored dashboards' `job` variables expect, so those dashboards stay empty.";
     }
 
