@@ -1862,8 +1862,8 @@ let
         lib.hasInfix "bifrost:logs_db_growth_mib_per_day" text
         && lib.hasInfix "BifrostLogGrowth" text
         && lib.hasInfix "> 200" text
-        && lib.hasInfix "1024^3" text;
-      message = "The bifrost rule file no longer carries BOX-320's decided thresholds: a `bifrost:logs_db_growth_mib_per_day` recording rule, a `BifrostLogGrowth` alert at 200 MB/day and a 1 GB total.";
+        && lib.hasInfix "> 8 * 1024^3" text;
+      message = "The bifrost rule file no longer carries its decided thresholds: a `bifrost:logs_db_growth_mib_per_day` recording rule, a `BifrostLogGrowth` alert at 200 MB/day (BOX-320) and an 8 GiB total (raised from BOX-320's 1 GB once coding-agent traffic put the steady state at ~4.3 GB).";
     }
 
     # The dashboard reaches Grafana's provider directory, and its panels query
