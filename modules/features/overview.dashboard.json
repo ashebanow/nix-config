@@ -576,7 +576,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
           "editorMode": "code",
-          "expr": "max by (instance) (node_hwmon_temp_celsius{job=\"node\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{chip_name=\"amdgpu\"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"node\",label=\"edge\"})",
+          "expr": "max by (instance) (node_hwmon_temp_celsius{job=\"node\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"node\",chip_name=\"amdgpu\"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"node\",label=\"edge\"})",
           "instant": true,
           "legendFormat": "{{instance}}",
           "refId": "A"
