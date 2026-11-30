@@ -187,82 +187,89 @@ rec {
   # Go template over the alert's severity label rather than two receivers. The
   # `pushover_configs` field is a string so the template survives serialisation
   # unquoted.
-  mkAlertmanagerConfig =
-    {
-      healthchecksReceiverUrl,
-    }:
-    {
-      global = {
-        resolve_timeout = "5m";
-      };
-      route = {
-        receiver = "pushover";
-        group_by = [
-          "alertname"
-          "host"
-        ];
-        group_wait = "30s";
-        group_interval = "5m";
-        repeat_interval = "1h";
-        routes = [
-          {
-            # The Watchdog is not an alert for a human: it goes only to the
-            # healthchecks.io bridge, at the one-minute cadence that service
-            # expects, and never to the phone.
-            receiver = "healthchecks";
-            matchers = [ "severity=\"none\"" ];
-            group_wait = "0s";
-            group_interval = "1m";
-            repeat_interval = "1m";
-          }
-          {
-            # BOX-320: a warning repeats every 12 h rather than hourly, so a
-            # slow-burning condition does not become a phone that buzzes all
-            # day. Critical keeps the route default (hourly).
-            receiver = "pushover";
-            matchers = [ "severity=\"warning\"" ];
-            repeat_interval = "12h";
-          }
-        ];
-      };
-      receivers = [
+  alertmanagerConfig = {
+    global = {
+      resolve_timeout = "5m";
+    };
+    route = {
+      receiver = "pushover";
+      group_by = [
+        "alertname"
+        "host"
+      ];
+      group_wait = "30s";
+      group_interval = "5m";
+      repeat_interval = "1h";
+      routes = [
         {
-          name = "pushover";
-          pushover_configs = [
-            {
-              token = "\${PUSHOVER_APP_TOKEN}";
-              user_key = "\${PUSHOVER_USER_KEY}";
-              # 1 for critical (sounds once, bypasses quiet hours), 0 for
-              # warning (respects them). No emergency priority in v1: an
-              # unacknowledged repeat-until-ack at 3 a.m. is how Pushover gets
-              # muted, and then nothing arrives at all.
-              priority = "{{ if eq .CommonLabels.severity \"critical\" }}1{{ else }}0{{ end }}";
-              # A resolve is worth knowing about; Pushover shows it at normal
-              # priority because Alertmanager sends its own notification.
-              send_resolved = true;
-              title = "{{ .CommonLabels.alertname }}";
-              message = "{{ range .Alerts }}{{ .Annotations.summary }}{{ if .Annotations.description }}\n{{ .Annotations.description }}{{ end }}{{ end }}";
-            }
-          ];
+          # The Watchdog is not an alert for a human: it goes only to
+          # healthchecks.io, at the one-minute cadence that service expects,
+          # and never to the phone.
+          receiver = "healthchecks";
+          matchers = [ "severity=\"none\"" ];
+          group_wait = "0s";
+          group_interval = "1m";
+          repeat_interval = "1m";
         }
         {
-          name = "healthchecks";
-          webhook_configs = [
-            {
-              # Loopback: the bridge is a sidecar of this host and is not
-              # reachable from anywhere else.
-              url = healthchecksReceiverUrl;
-              send_resolved = false;
-              max_alerts = 1;
-            }
-          ];
+          # BOX-320: a warning repeats every 12 h rather than hourly, so a
+          # slow-burning condition does not become a phone that buzzes all
+          # day. Critical keeps the route default (hourly).
+          receiver = "pushover";
+          matchers = [ "severity=\"warning\"" ];
+          repeat_interval = "12h";
         }
       ];
-      # No `inhibit_rules`: v1's rule list has no alert whose firing makes
-      # another meaningless, and an unnecessary inhibition is an alert that
-      # silently never arrives. Add one only alongside the rule that needs it.
-      inhibit_rules = [ ];
     };
+    receivers = [
+      {
+        name = "pushover";
+        pushover_configs = [
+          {
+            token = "\${PUSHOVER_APP_TOKEN}";
+            user_key = "\${PUSHOVER_USER_KEY}";
+            # 1 for critical (sounds once, bypasses quiet hours), 0 for
+            # warning (respects them). No emergency priority in v1: an
+            # unacknowledged repeat-until-ack at 3 a.m. is how Pushover gets
+            # muted, and then nothing arrives at all.
+            priority = "{{ if eq .CommonLabels.severity \"critical\" }}1{{ else }}0{{ end }}";
+            # A resolve is worth knowing about; Pushover shows it at normal
+            # priority because Alertmanager sends its own notification.
+            send_resolved = true;
+            title = "{{ .CommonLabels.alertname }}";
+            message = "{{ range .Alerts }}{{ .Annotations.summary }}{{ if .Annotations.description }}\n{{ .Annotations.description }}{{ end }}{{ end }}";
+          }
+        ];
+      }
+      {
+        name = "healthchecks";
+        webhook_configs = [
+          {
+            # Straight to the capability URL. healthchecks.io accepts POST
+            # pings ("HEAD|GET|POST https://hc-ping.com/<uuid>", body optional
+            # and stored as diagnostics), so Alertmanager's JSON POST is a
+            # valid heartbeat. There used to be a loopback bash bridge here
+            # that re-issued it as a GET; it never delivered a single ping
+            # (see docs/runbooks/alerting-accounts.md).
+            #
+            # A `${VAR}` reference like the Pushover pair above, for the same
+            # reason: the URL is a capability, so it must not reach the store.
+            # Alertmanager treats a webhook URL as a secret and prints it as
+            # `<redacted>` in its logs and `<secret>` in its status API.
+            url = "\${HEALTHCHECKS_PING_URL}";
+            # A resolved Watchdog means vmalert or Alertmanager restarted.
+            # Pinging on it would paper over exactly that gap.
+            send_resolved = false;
+            max_alerts = 1;
+          }
+        ];
+      }
+    ];
+    # No `inhibit_rules`: v1's rule list has no alert whose firing makes
+    # another meaningless, and an unnecessary inhibition is an alert that
+    # silently never arrives. Add one only alongside the rule that needs it.
+    inhibit_rules = [ ];
+  };
 
   # ── VictoriaLogs endpoints ────────────────────────────────────────────
   #

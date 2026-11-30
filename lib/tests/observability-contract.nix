@@ -1535,7 +1535,16 @@ let
       message = "Pushover's priority is no longer a template over the alert's severity, so critical and warning cannot differ (BOX-320: critical = 1, warning = 0).";
     }
 
-    # The Watchdog rule itself, which is what the bridge above pings for.
+    {
+      assertion =
+        let
+          hc = builtins.head (receiverNamed "healthchecks").webhook_configs;
+        in
+        hc.url == "\${HEALTHCHECKS_PING_URL}" && hc.send_resolved == false;
+      message = "The healthchecks receiver does not POST straight to a \${HEALTHCHECKS_PING_URL} reference with send_resolved off. A literal URL would put the capability in the Nix store, and pinging on resolve would hide a vmalert/Alertmanager restart.";
+    }
+
+    # The Watchdog rule itself, which is what the healthchecks receiver pings for.
     {
       assertion = builtins.elem "Watchdog" defaultRuleNames;
       message = "No always-firing Watchdog alert exists. Without it nothing pings healthchecks.io, and the house going dark is silent.";

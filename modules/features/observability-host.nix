@@ -332,26 +332,12 @@
       ruleCheck = mkRuleCheck "vmalert-rules-metrics" ruleDir metricsDatasourceArgs;
       logRuleCheck = mkRuleCheck "vmalert-rules-logs" logRuleDir logsDatasourceArgs;
 
-      # The logs instance's loopback port. Not an option, like the healthchecks
-      # bridge's: only this module and its own scrape job name it.
+      # The logs instance's loopback port. Not an option: only this module and
+      # its own scrape job name it.
       vmalertLogsPort = 8881;
 
       # ── Alertmanager ────────────────────────────────────────────────────
-      #
-      # Loopback port for the healthchecks.io bridge. Not an option: nothing
-      # outside this module has an opinion about it, and a published port would
-      # be a way to keep the dead-man's switch quiet.
-      #
-      # 9095, not the 9094 this used to be: 9094 is Alertmanager's own default
-      # cluster port, so the socket and the daemon fought over it and the daemon
-      # lost — `failed to start TCP listener on "0.0.0.0" port 9094: bind:
-      # address already in use` on calamansi. Neither side was misconfigured on
-      # its own; the two just happened to pick the same number.
-      healthchecksReceiverPort = 9095;
-
-      alertmanagerConfig = obs.mkAlertmanagerConfig {
-        healthchecksReceiverUrl = "http://127.0.0.1:${toString healthchecksReceiverPort}/";
-      };
+      alertmanagerConfig = obs.alertmanagerConfig;
 
       # The alerting components, scraped by this host's own agent in the same
       # shape the agent renders its targets. They are stack-internal, so they
@@ -392,17 +378,6 @@
       # exactly what keeps them in the store as text and out of a secret's way.
       alertmanagerTemplate = (pkgs.formats.yaml { }).generate "alertmanager.yml" alertmanagerConfig;
 
-      # The bridge that turns Alertmanager's POST into healthchecks.io's GET.
-      # Its only secret-adjacent behaviour is `curl`-ing the capability URL, and
-      # it logs status codes, never the URL.
-      healthchecksReceiver = pkgs.writeShellApplication {
-        name = "healthchecks-webhook";
-        runtimeInputs = [
-          pkgs.curl
-          pkgs.jq
-        ];
-        text = builtins.readFile ../../scripts/healthchecks-webhook.sh;
-      };
     in
     {
       config = lib.mkIf config.my.observabilityHost {
@@ -439,13 +414,6 @@
           description = "VictoriaMetrics vmalert (BOX-329)";
         };
         users.groups.vmalert = { };
-
-        users.users.healthchecks-webhook = {
-          isSystemUser = true;
-          group = "healthchecks-webhook";
-          description = "healthchecks.io webhook bridge (BOX-329)";
-        };
-        users.groups.healthchecks-webhook = { };
 
         # Alertmanager keeps state at --storage.path /var/lib/alertmanager, so the
         # static user must own it; with DynamicUser systemd managed that and the
@@ -839,8 +807,8 @@
         # see the credential values (it runs in the sandbox with no environment),
         # so it reports "invalid URL: unsupported scheme" against a perfectly
         # correct file — the option's own documentation says so. The config's
-        # *shape* is asserted instead by the contract test, and the bridge below
-        # fails loudly if a ping URL is not there.
+        # *shape* is asserted instead by the contract test, and a ping URL that
+        # does not resolve shows up as healthchecks.io going quiet.
         services.prometheus.alertmanager = {
           enable = true;
           listenAddress = "127.0.0.1";
@@ -1088,51 +1056,6 @@
                 "-memory.allowedPercent=20"
               ]
             );
-          };
-        };
-
-        # ── The healthchecks.io bridge ─────────────────────────────────
-        #
-        # See scripts/healthchecks-webhook.sh for why a bridge exists at all.
-        # It is a systemd *socket* plus a per-connection service, so a ping that
-        # fails cannot take the listener down with it and the next minute's ping
-        # still arrives.
-        systemd.sockets.healthchecks-webhook = {
-          wantedBy = [ "sockets.target" ];
-          listenStreams = [ "127.0.0.1:${toString healthchecksReceiverPort}" ];
-          socketConfig.Accept = "yes";
-        };
-
-        systemd.services."healthchecks-webhook@" = {
-          description = "Translate an Alertmanager notification into a healthchecks.io ping";
-          requires = [ "healthchecks-webhook.socket" ];
-          # The capability URL is a secret, so this unit resolves it the same way
-          # Alertmanager does and never writes it anywhere.
-          path = [
-            pkgs.secretspec
-            pkgs.bws
-          ];
-          serviceConfig = {
-            Type = "oneshot";
-            # Static user: secretspec resolves its own uid and needs NSS, which
-            # fails under DynamicUser. See the note on `users.users` above.
-            User = "healthchecks-webhook";
-            Group = "healthchecks-webhook";
-            DynamicUser = false;
-            Environment = [
-              "SECRETSPEC_FILE=${config.my.secretspecManifest}"
-              "SECRETSPEC_PROVIDER=bws-service"
-            ];
-            LoadCredential = [ "access_token:${config.my.bwsAccessTokenFile}" ];
-            ExecStart = "${pkgs.secretspec}/bin/secretspec run -P production -S alerting -- ${lib.getExe healthchecksReceiver}";
-            StandardInput = "socket";
-            # A non-zero exit (healthchecks.io refused the ping, no network) is
-            # reported to Alertmanager, which retries the webhook — that is the
-            # whole point of failing loudly instead of swallowing it. The unit
-            # itself is ephemeral (`healthchecks-webhook@<conn>`), so a failed
-            # instance is transient and does not accumulate in the unit table.
-            # Deliberately *not* Restart=always: the next Watchdog notification a
-            # minute later is a better retry than a tight loop on a broken URL.
           };
         };
 
