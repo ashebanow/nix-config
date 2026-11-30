@@ -2159,7 +2159,58 @@ let
       assertion = builtins.elem "vlagent" jobNames && builtins.elem "vmalert-logs" jobNames;
       message = "calamansi's agent does not scrape vlagent and vmalert-logs, so a dead receiver or log-rule evaluator is invisible.";
     }
-  
+
+    # ── BOX-349: the metrics store and its collectors scrape themselves ───
+    #
+    # Nothing scraped VictoriaMetrics or vmagent, so the vendored
+    # *VictoriaMetrics - single-node* and *- vmagent* dashboards and the
+    # Overview's *Metrics store* panel (`up{job="victoriametrics"}`) were empty.
+    {
+      assertion =
+        builtins.elem "victoriametrics" jobNames
+        && builtins.elem "127.0.0.1:${toString cfg.my.observabilityIngestPort}" (
+          builtins.head (jobNamed "victoriametrics").static_configs
+        ).targets;
+      message = "calamansi's agent does not scrape VictoriaMetrics' own /metrics under job \"victoriametrics\" on loopback. The Overview's Metrics store panel and the VictoriaMetrics dashboard are empty.";
+    }
+    {
+      # Every agent host, not only the observability host: lumquat's vmagent
+      # is the one whose silence would otherwise go unnoticed. The target must
+      # be the address vmagent actually listens on.
+      assertion = builtins.all (
+        host:
+        let
+          jobs = builtins.filter (j: j.job_name == "vmagent") host.services.vmagent.prometheusConfig.scrape_configs;
+        in
+        jobs != [ ]
+        && builtins.any (
+          t: builtins.elem "-httpListenAddr=${t}" host.services.vmagent.extraArgs
+        ) (builtins.head (builtins.head jobs).static_configs).targets
+      ) [ cfg lumquat ];
+      message = "An agent host does not scrape its own vmagent under job \"vmagent\" at the address in -httpListenAddr. The vmagent dashboard is empty and a stalled collector is invisible.";
+    }
+    {
+      assertion = !(builtins.elem "victoriametrics" lumquatJobNames);
+      message = "lumquat scrapes a \"victoriametrics\" job, but it runs no VictoriaMetrics; the target would be permanently down.";
+    }
+    {
+      # nixpkgs builds the binaries with a bare `version="1.154.1"`, while the
+      # vendored dashboards pick their `job` variable with
+      # `vm_app_version{version=~"victoria-metrics-.*"}` / `"^vmagent.*"` (the
+      # upstream release builds' format). Without the prefix the variable
+      # resolves to nothing even when the job is scraped.
+      assertion = builtins.all (
+        { job, prefix }:
+        builtins.any (
+          r: (r.target_label or "") == "version" && lib.hasPrefix prefix (r.replacement or "")
+        ) ((jobNamed job).metric_relabel_configs or [ ])
+      ) [
+        { job = "victoriametrics"; prefix = "victoria-metrics-"; }
+        { job = "vmagent"; prefix = "vmagent-"; }
+      ];
+      message = "The victoriametrics/vmagent jobs do not prefix vm_app_version's `version` label the way the vendored dashboards' `job` variables expect, so those dashboards stay empty.";
+    }
+
     # ── BOX-336: the archive share and the weekly metrics backup ─────────
 
     # The share is NFS from storage2, mounted on demand and released by the job
