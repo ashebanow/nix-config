@@ -655,6 +655,38 @@ let
 
   overallDatasourceUid = obsHelper.datasourceUids.victoriaMetrics;
 
+  # ── BOX-347: every variable a query uses is one the dashboard defines ──
+  #
+  # Grafana sends an undefined `$host` to the datasource *unexpanded*, so
+  # `instance=~"$host"` is a regex that matches nothing and the panel reads
+  # "no data" — indistinguishable from a host that stopped reporting. The same
+  # holds for a `repeat` naming a missing variable: the panel just renders once.
+  # So for each of our own dashboards (the prebuilts are vendored, not ours),
+  # every `$var` / `${var}` / `${var:fmt}` in a target `expr`, and every
+  # `repeat`, must name a `templating` variable. Grafana's own `$__…` globals
+  # ($__interval, $__rate_interval, $__range, …) are defined by Grafana itself.
+  featureDashboardFiles = ourDashboardFiles ++ lib.optional (builtins.elem overviewFile dashboardFiles) overviewFile;
+  flattenPanels = panels: builtins.concatMap (p: [ p ] ++ flattenPanels (p.panels or [ ])) panels;
+  varsInExpr =
+    expr:
+    map builtins.head (
+      builtins.filter builtins.isList (builtins.split "\\$\\{?([A-Za-z_][A-Za-z0-9_]*)" expr)
+    );
+  undefinedDashboardVars = builtins.concatMap (
+    f:
+    let
+      d = builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"));
+      panels = flattenPanels (d.panels or [ ]);
+      defined = map (v: v.name) (d.templating.list or [ ]);
+      used =
+        builtins.concatMap (p: builtins.concatMap (t: varsInExpr (t.expr or "")) (p.targets or [ ])) panels
+        ++ builtins.filter (r: builtins.isString r && r != "") (map (p: p.repeat or "") panels);
+    in
+    map (v: "${f}: \$${v}") (
+      builtins.filter (v: !lib.hasPrefix "__" v && !builtins.elem v defined) (lib.unique used)
+    )
+  ) featureDashboardFiles;
+
   overviewText = builtins.toJSON overviewDashboard;
 
   # The source blocks the ticket names, in the order they appear, matched
@@ -1996,6 +2028,18 @@ let
     {
       assertion = !lib.hasInfix "\"uid\": \"${overallDatasourceUid}\"" overviewText;
       message = "The Overview hardcodes the VictoriaMetrics datasource uid somewhere. It must go through the ds_prometheus variable.";
+    }
+    # BOX-347: a query variable nobody defined reaches VictoriaMetrics as a
+    # literal `$name` and the panel silently reads "no data".
+    {
+      assertion = undefinedDashboardVars == [ ];
+      message = "A feature dashboard's query or `repeat` uses a variable its `templating` does not define (${lib.concatStringsSep ", " undefinedDashboardVars}). Grafana passes it through unexpanded, so the panel matches nothing and reads \"no data\".";
+    }
+    {
+      # Without this the check above passes vacuously if the gather ever drops
+      # the files it walks.
+      assertion = builtins.length featureDashboardFiles >= 5;
+      message = "Fewer than five feature dashboards (overview, containers, llm, bifrost, storage2) were found in Grafana's provider directory, so the undefined-variable check above is not looking at them.";
     }
 
     # The narrow grid, numerically. This is the closest a Nix eval can get to
