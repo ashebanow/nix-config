@@ -764,14 +764,11 @@ let
   # instead. Every feature dashboard is checked (prebuilts are vendored
   # upstream bytes, not ours to shape), and row-nested panels are included.
   unifiedAlertingEnabled = hostCfg.services.grafana.settings.unified_alerting.enabled or true;
-  allPanelsIn = panels: builtins.concatMap (p: [ p ] ++ allPanelsIn (p.panels or [ ])) panels;
-  featureDashboardFiles = builtins.filter (
-    f: !lib.hasPrefix "prebuilt-" f && lib.hasSuffix ".json" f
-  ) dashboardFiles;
+  # `featureDashboardFiles` and `flattenPanels` are the BOX-347 helpers above.
   alertlistDashboardFiles = builtins.filter (
     f:
     builtins.any (p: (p.type or "") == "alertlist") (
-      allPanelsIn
+      flattenPanels
         (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"))).panels or [ ]
     )
   ) featureDashboardFiles;
