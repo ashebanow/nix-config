@@ -540,7 +540,8 @@ let
   # The two must agree: a home path naming a file that is not in the directory
   # makes Grafana silently fall back to its own home page, and nothing in the
   # config looks wrong.
-  homeDashboardPath = hostCfg.services.grafana.settings.dashboards.home_dashboard_path;
+  grafanaSettings = hostCfg.services.grafana.settings;
+  homeDashboardPath = grafanaSettings.dashboards.home_dashboard_path;
   overviewFile = builtins.baseNameOf homeDashboardPath;
 
   overviewDashboard =
@@ -1892,6 +1893,25 @@ let
     {
       assertion = builtins.length (bifrostDashboard.panels or [ ]) >= 5;
       message = "The bifrost dashboard has fewer than five panels, so it cannot show size, rows, oldest-row age and growth together (BOX-207's list).";
+    }
+
+    # ── BOX-345: the operator's Grafana role ────────────────────────────
+
+    # Why Admin is the right default is on `settings.users` in
+    # observability-host.nix; these pin it and the two settings it rests on.
+    {
+      assertion = (grafanaSettings.users.auto_assign_org_role or null) == "Admin";
+      message = "Grafana's users.auto_assign_org_role is not \"Admin\". Auth-proxy sign-ups would get Grafana's default Viewer role and, with no built-in admin, nobody could promote them (BOX-345).";
+    }
+    {
+      assertion = (grafanaSettings.users.allow_sign_up or null) == false;
+      message = "Grafana's users.allow_sign_up is not false. The Admin auto-assign role must apply only to auth-proxy sign-ups through Serve, never to a self-service sign-up form (BOX-345).";
+    }
+    {
+      assertion =
+        (grafanaSettings."auth.proxy".auto_sign_up or null) == true
+        && (grafanaSettings.security.disable_initial_admin_creation or null) == true;
+      message = "Grafana's auth-proxy auto sign-up or disable_initial_admin_creation changed. BOX-345's Admin auto-assign role was reasoned against exactly that pair; revisit it before changing either.";
     }
 
     # ── BOX-338: the Overview home dashboard ────────────────────────────
