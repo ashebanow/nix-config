@@ -59,7 +59,8 @@ groups:
       # ── Log growth ─────────────────────────────────────────────────────
       #
       # BOX-320 decided this rule's thresholds: **"logs.db > 200 MB/day for 6 h,
-      # or > 1 GB total"**, severity warning. Both halves are here.
+      # or > 1 GB total"**, severity warning. Both halves are here, but the total
+      # has since been raised to 8 GiB (see below).
       #
       # The `for: 6h` is the "for 6 hours" half. It is long on purpose: this is a
       # warning about a slow trend, not an outage, and six hours of a sustained
@@ -67,9 +68,19 @@ groups:
       # rather than a guess. A single large request pushing one interval over
       # 200 MB/day does not fire it.
       #
-      # The 1 GB branch has no `for:` — the file is over 1 GB *now*, and BOX-202
-      # is the record of what waiting costs. (It reached 1.63 GB in eight days
-      # while nothing watched it.)
+      # The total branch has no `for:` — the file is over the limit *now*, and
+      # BOX-202 is the record of what waiting costs. (It reached 1.63 GB in eight
+      # days while nothing watched it.)
+      #
+      # The total was 1 GB until real coding-agent traffic arrived. bifrost
+      # stores every request's full prompt and response, and an agent resends
+      # its whole context each turn, so a row averages ~0.9 MB: 7 days of
+      # retention settled at a flat ~4.3 GB with the vacuum reclaiming almost
+      # nothing. That is live data, not the freelist ratchet BOX-202 was about,
+      # and 1 GB fired permanently on it. 8 GiB is roughly twice the observed
+      # steady state, so it means "far outside normal" rather than "in use".
+      # The ratchet itself is the growth branch's job: a file that never shrinks
+      # shows up as sustained MiB/day long before it reaches 8 GiB.
       #
       # `unless ... _success 0` is load bearing: a broken check must not be
       # reported as a healthy log. When the check cannot read the database the
@@ -80,14 +91,16 @@ groups:
         expr: |
           (
             bifrost:logs_db_growth_mib_per_day > 200
-            or bifrost_logs_db_size_bytes > 1024^3
+            or bifrost_logs_db_size_bytes > 8 * 1024^3
           )
           unless on(instance) bifrost_logs_db_success == 0
         for: 6h
         labels:
           severity: warning
         annotations:
-          summary: 'bifrost request log is growing again ({{ $value | printf "%.0f" }} on {{ $labels.instance }})'
+          # Not `$value`: it is MiB/day from the growth branch and raw bytes from
+          # the total branch, and a bare "4324352000" reads as a daily rate.
+          summary: 'bifrost request log is {{ with printf "bifrost_logs_db_size_bytes{instance=%q}" $labels.instance | query }}{{ . | first | value | humanize1024 }}B{{ end }} and growing at {{ with printf "bifrost:logs_db_growth_mib_per_day{instance=%q}" $labels.instance | query }}{{ . | first | value | printf "%.0f" }}{{ end }} MiB/day on {{ $labels.instance }}'
           description: |
             bifrost's logs.db is {{ with printf "bifrost_logs_db_size_bytes{instance=%q}" $labels.instance | query }}{{ . | first | value | humanize1024 }}B{{ end }}
             and growing at {{ with printf "bifrost:logs_db_growth_mib_per_day{instance=%q}" $labels.instance | query }}{{ . | first | value | printf "%.0f" }}{{ end }} MiB/day.
