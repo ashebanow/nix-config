@@ -95,6 +95,16 @@ _: {
         # `exec` is the point of the wrapper, so the exporter is PID 1 of the
         # unit and gets systemd's signals directly rather than inheriting a
         # shell that has to forward them.
+        #
+        # `--collector.enhance-metrics` (BOX-348): without it the exporter puts
+        # `name` (and `image`, `ports`) on `podman_container_info` only, and
+        # every other container series carries just `id`/`pod_id`/`pod_name`.
+        # The dashboards and ContainerCrashLooping group by `name`, so without
+        # the flag all containers collapse into one series per host. The flag
+        # copies the info labels onto every container series (checked against
+        # the v2.0.0 source: `updateInfo`/`updateStats` use the info label set
+        # when it is on), which fixes every consumer at once instead of a
+        # `group_left` join in each query.
         text = ''
           uid="$(id -u)"
           export XDG_RUNTIME_DIR="/run/user/$uid"
@@ -102,6 +112,7 @@ _: {
           exec ${pkgs.prometheus-podman-exporter}/bin/prometheus-podman-exporter \
             --web.listen-address=127.0.0.1:${toString config.my.observabilityPodmanExporterPort} \
             --collector.enable-all \
+            --collector.enhance-metrics \
             --collector.container-stats-timeout=10s
         '';
       };
