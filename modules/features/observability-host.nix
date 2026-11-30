@@ -355,6 +355,7 @@
             { targets = [ "127.0.0.1:${toString config.my.observabilityVmalertPort}" ]; }
           ];
           relabel_configs = [ (obs.rewriteInstanceTo "vmalert") ];
+          metric_relabel_configs = [ (obs.prefixVmAppVersion "vmalert-") ];
         }
         {
           job_name = "alertmanager";
@@ -363,11 +364,28 @@
           ];
           relabel_configs = [ (obs.rewriteInstanceTo "alertmanager") ];
         }
+        # VictoriaMetrics itself (BOX-349). It runs with an empty
+        # `prometheusConfig` and scrapes nothing, so without this job the
+        # store's own health was unrecorded: the VictoriaMetrics dashboard and
+        # the Overview's *Metrics store* panel (`up{job="victoriametrics"}`)
+        # were empty.
+        #
+        # Every VictoriaMetrics-family job here gets `obs.prefixVmAppVersion`
+        # so the vendored dashboards' `job` variables resolve (see its comment).
+        {
+          job_name = "victoriametrics";
+          static_configs = [
+            { targets = [ "127.0.0.1:${toString config.my.observabilityIngestPort}" ]; }
+          ];
+          relabel_configs = [ (obs.rewriteInstanceTo "victoriametrics") ];
+          metric_relabel_configs = [ (obs.prefixVmAppVersion "victoria-metrics-") ];
+        }
       ]
       ++ lib.optional (logRules != { }) {
         job_name = "vmalert-logs";
         static_configs = [ { targets = [ "127.0.0.1:${toString vmalertLogsPort}" ]; } ];
         relabel_configs = [ (obs.rewriteInstanceTo "vmalert-logs") ];
+        metric_relabel_configs = [ (obs.prefixVmAppVersion "vmalert-") ];
       };
 
       # The rendered Alertmanager config, as the file nixpkgs' module needs.

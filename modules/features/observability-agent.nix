@@ -118,15 +118,16 @@ _: {
       };
 
       # Everything the agent scrapes, as the Prometheus document vmagent
-      # consumes. Three sources, in the order they matter:
+      # consumes. Four sources, in the order they matter:
       #
       #   node_exporter       the host itself (CPU, memory, disk, hwmon, drm)
       #   podman exporter     the containers (BOX-331), when there are any
+      #   vmagent             the agent's own /metrics (BOX-349)
       #   my.observability    whatever a feature module declared
       #
-      # Built as one list rather than three so a scrape-config collision is
+      # Built as one list rather than several so a scrape-config collision is
       # impossible by construction: `renderScrapeConfigs` keys by name, and
-      # "node" and "podman" are reserved here.
+      # "node", "podman" and "vmagent" are reserved here.
       scrapeConfig = {
         scrape_configs = [
           {
@@ -148,8 +149,23 @@ _: {
           ];
           relabel_configs = [ (obs.rewriteInstanceTo config.my.hostName) ];
         }
+        ++ [
+          # vmagent's own /metrics (BOX-349): the "who watches the watcher"
+          # layer, on every agent host, so a stalled collector shows up on the
+          # vmagent dashboard instead of as a quiet gap in everyone else's.
+          {
+            job_name = "vmagent";
+            static_configs = [ { targets = [ vmagentListenAddress ]; } ];
+            relabel_configs = [ (obs.rewriteInstanceTo config.my.hostName) ];
+            metric_relabel_configs = [ (obs.prefixVmAppVersion "vmagent-") ];
+          }
+        ]
         ++ obs.renderScrapeConfigs config.my.observability.scrapeTargets;
       };
+
+      # Where vmagent serves its own metrics. One value for both the listen
+      # flag and the self-scrape job, so they cannot point at different ports.
+      vmagentListenAddress = "127.0.0.1:8429";
 
       # ── Textfile checks (BOX-332) ────────────────────────────────────
       #
@@ -442,9 +458,11 @@ _: {
           prometheusConfig = scrapeConfig;
         };
 
-        # vmagent's own metrics are the "who watches the watcher" layer: the
-        # host's VictoriaMetrics scrapes this port, so a silent vmagent is
-        # visible. Loopback, like everything else on an agent host.
+        # vmagent's own metrics are the "who watches the watcher" layer: each
+        # agent scrapes this port itself (the `vmagent` job above) and ships
+        # the result with everything else, so a silent vmagent is visible.
+        # VictoriaMetrics scrapes nothing. Loopback, like everything else on an
+        # agent host.
         #
         # `remoteWrite.label` is not cosmetic and not optional here. Without it
         # every agent stamps its series with the *scraped target's* labels and
@@ -466,7 +484,7 @@ _: {
         # declared. The value is `my.hostName`, not the scraped instance, so it
         # identifies the machine that *collected* the sample.
         services.vmagent.extraArgs = [
-          "-httpListenAddr=127.0.0.1:8429"
+          "-httpListenAddr=${vmagentListenAddress}"
           "-remoteWrite.label=host=${config.my.hostName}"
         ];
 
