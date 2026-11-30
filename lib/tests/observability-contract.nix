@@ -2390,10 +2390,12 @@ let
     storage2DashboardTitle = storage2DashboardJson.title;
     # BOX-346: feature dashboards carrying an `alertlist` panel (must be empty
     # while unified alerting is off).
-    alertlistDashboardFiles = alertlistDashboardFiles;
-    unifiedAlertingEnabled = unifiedAlertingEnabled;
     storage2Job = storage2Job;
     storage2ExporterJob = storage2ExporterJob;
+
+    # ── BOX-346 output ──
+    alertlistDashboardFiles = alertlistDashboardFiles;
+    unifiedAlertingEnabled = unifiedAlertingEnabled;
 
     # ── Seam 3 output ──
     localRemoteWrite = cfg.services.vmagent.remoteWrite.url;

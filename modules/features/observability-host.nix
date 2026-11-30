@@ -659,12 +659,12 @@
           #
           # `unified_alerting.enabled = false` also removes the APIs that
           # Grafana's `alertlist` panel reads (/api/prometheus/grafana/...,
-          # /api/alertmanager/...): they return 404, whatever datasource the
-          # panel names. So no dashboard here may use an `alertlist` panel
-          # (the contract test enforces it, BOX-346). The Overview's "Firing
-          # now" panel is a table over the `ALERTS` series vmalert writes into
-          # VictoriaMetrics instead, which needs nothing from Grafana's
-          # alerting stack and nothing beyond the Viewer role.
+          # /api/alertmanager/grafana/...): they return 404, whatever
+          # datasource the panel names. So no dashboard here may use an
+          # `alertlist` panel (the contract test enforces it, BOX-346). The
+          # Overview's "Firing now" panel is a table over the `ALERTS` series
+          # vmalert writes into VictoriaMetrics instead, which needs nothing
+          # from Grafana's alerting stack.
           settings.unified_alerting.enabled = false;
           settings.alerting.enabled = false;
 
