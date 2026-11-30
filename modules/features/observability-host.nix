@@ -580,23 +580,41 @@
           # Grafana's defaults — login is the identity, and a name/email header
           # would be a second source of truth for the same user.
           #
-          # There is no admin password anywhere: no `security.admin_password`
-          # option is set and no secret exists for one, because the first
-          # identity through Serve is the admin. That is the whole point of
-          # this arrangement — nothing to store, rotate or leak.
+          # There is no admin password anywhere and no secret exists for one.
+          # The operator's admin rights come from `users.auto_assign_org_role`
+          # below: every account auth-proxy auto-signs-up is an org Admin. That
+          # is safe only because Serve is the sole way in and Serve admits only
+          # the tailnet — nothing to store, rotate or leak.
           settings."auth.proxy" = {
             enabled = true;
             header_name = "Tailscale-User-Login";
             header_property = "username";
+            # A tailnet login seen for the first time gets an account, with
+            # the role `users.auto_assign_org_role` names (Admin, below). Being
+            # the tailnet's owner or admin plays no part: Serve passes only the
+            # login, never a role.
             auto_sign_up = true;
-            # The user's own tailnet login becomes the Grafana admin, so the
-            # single operator gets full control and nobody else gets an account
-            # beyond what they sign up with.
             sync_ttl = 60;
             whitelist = "";
             headers = "Email:Tailscale-User-Login Name:Tailscale-User-Login";
           };
           settings."auth.anonymous".enabled = false;
+
+          # The role an auto-signed-up user gets (BOX-345). Grafana's default is
+          # Viewer, and with no built-in admin (below) a Viewer cannot be
+          # promoted by anyone, so the default left this host with no admin at
+          # all. Admin is safe here because the only way in is Serve, which
+          # admits only the tailnet.
+          #
+          # `allow_sign_up = false` keeps that rule scoped to auth-proxy sign-up:
+          # it turns off Grafana's own self-service sign-up form, so there is no
+          # second route to an auto-assigned Admin account.
+          #
+          # This applies only to accounts created *after* it is deployed. An
+          # account that already exists keeps its role; promoting one is the
+          # one-shot in docs/runbooks/grafana-admin-role.md.
+          settings.users.auto_assign_org_role = "Admin";
+          settings.users.allow_sign_up = false;
 
           # No admin password exists on this host. Two settings, both needed:
           #
@@ -628,8 +646,8 @@
           #     stored as plaintext in the Nix store!" on every build, about a
           #     password that does not exist.
           #
-          # The first identity through Serve becomes Grafana's admin, which is
-          # the operator. There is deliberately no option to set a real
+          # Admin rights come from `users.auto_assign_org_role` above, not from
+          # a built-in account. There is deliberately no option to set a real
           # password, and no secret to store, rotate or leak.
           settings.security.disable_initial_admin_creation = true;
           settings.security.admin_password = "$__env{GRAFANA_ADMIN_PASSWORD_UNSET}";
