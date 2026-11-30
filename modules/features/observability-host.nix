@@ -363,6 +363,34 @@
           ];
           relabel_configs = [ (obs.rewriteInstanceTo "alertmanager") ];
         }
+        # VictoriaMetrics itself (BOX-349). It runs with an empty
+        # `prometheusConfig` and scrapes nothing, so without this job the
+        # store's own health was unrecorded: the VictoriaMetrics dashboard and
+        # the Overview's *Metrics store* panel (`up{job="victoriametrics"}`)
+        # were empty.
+        #
+        # The `version` rewrite matches the vendored dashboard's `job`
+        # variable, `vm_app_version{version=~"victoria-metrics-.*"}`; nixpkgs'
+        # build reports a bare `1.154.1`. The agent module's `vmVersionPrefix`
+        # does the same for vmagent and explains it.
+        {
+          job_name = "victoriametrics";
+          static_configs = [
+            { targets = [ "127.0.0.1:${toString config.my.observabilityIngestPort}" ]; }
+          ];
+          relabel_configs = [ (obs.rewriteInstanceTo "victoriametrics") ];
+          metric_relabel_configs = [
+            {
+              source_labels = [
+                "__name__"
+                "version"
+              ];
+              regex = "vm_app_version;([0-9].*)";
+              target_label = "version";
+              replacement = "victoria-metrics-$1";
+            }
+          ];
+        }
       ]
       ++ lib.optional (logRules != { }) {
         job_name = "vmalert-logs";
