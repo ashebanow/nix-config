@@ -384,9 +384,10 @@ _: {
             # and system. That is more than v1's dashboards use (containers and pods),
             # but the extras are cheap API reads against the same socket and they are
             # what makes "is the model image still on disk" answerable later without
-            # another rebuild. `--collector.enhance-metrics` is NOT set: it puts every
-            # container label into every metric's label set, which multiplies series
-            # with no v1 consumer.
+            # another rebuild. `--collector.enhance-metrics` IS set (see the launcher
+            # above, BOX-348): without it `name` exists only on the `_info` series and
+            # every dashboard and alert that groups by container collapses to one
+            # series per host.
             #
             # `--collector.container-stats-timeout` is raised from upstream's 2 s: a
             # rootless podman `stats` call for a container holding a 31 GB model can
