@@ -625,13 +625,11 @@ let
   overviewSectionWidth = 24;
   overviewGridWidth = 24;
 
-  # `repeat` is the phone-hostile feature this dashboard deliberately leans on
-  # instead of fixed per-host panels: a `repeat: "host"` panel is rendered once
-  # per value, each at its declared width, so one definition covers every host
-  # and the grid math above holds for each copy. A panel that repeated *across*
-  # (`repeatDirection: "v"`) would stack full-width copies, which is fine, but
-  # an unrepeated wide panel is not — hence the width bounds are checked on the
-  # declared `gridPos` regardless.
+  # The Hosts panels cover every host with one multi-series stat each (one
+  # value per instance, BOX-347) rather than a `repeat`, so the declared
+  # `gridPos` is the rendered one. Should a panel ever `repeat`, each copy keeps
+  # its declared width, so the bounds below still hold per copy — hence they
+  # are checked on the declared `gridPos` regardless.
   overviewWidePanels = builtins.filter (
     p:
     let
