@@ -218,14 +218,13 @@
         "type": "query",
         "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
         "query": {
-          "query": "label_values(podman_container_state{job=\"podman\"}, name)",
+          "query": "label_values(podman_container_info{job=\"podman\", name=~\"$model\"}, name)",
           "refId": "StandardVariableQuery"
         },
-        "definition": "label_values(podman_container_state{job=\"podman\"}, name)",
+        "definition": "label_values(podman_container_info{job=\"podman\", name=~\"$model\"}, name)",
         "current": {},
         "hide": 0,
         "includeAll": true,
-        "allValue": ".*",
         "multi": true,
         "refresh": 2,
         "regex": "",

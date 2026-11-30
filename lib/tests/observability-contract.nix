@@ -413,6 +413,48 @@ let
   lumquatRulesets = lumquat.my.observability.rules;
   lumquatDashboards = lumquat.my.observability.dashboards;
 
+  # ── BOX-348: which podman series carry `name` ────────────────────────
+  #
+  # prometheus-podman-exporter labels its container series with `id`, `pod_id`
+  # and `pod_name` only; `name` (and `image`, `ports`) live on
+  # `podman_container_info` alone — unless the exporter runs with
+  # `--collector.enhance-metrics`, which copies the info labels onto every
+  # container series. Without it, `sum by (instance, name)` over
+  # `podman_container_cpu_seconds_total` silently collapses every container into
+  # one series per host, `label_values(…_state, name)` is empty, and
+  # `name=~"$container"` matches everything. Nothing errors; the panels just
+  # lie. So: every dashboard expression or variable query that reads a
+  # non-info `podman_container_*` series and uses `name` must either join the
+  # name in from `podman_container_info` or rely on the flag being set.
+  podmanDashboardBodies =
+    map (d: builtins.fromJSON (builtins.readFile d.path)) (builtins.attrValues lumquatDashboards)
+    ++ [ overviewDashboard ];
+  podmanDashboardQueries = lib.concatMap (
+    body:
+    let
+      panels = lib.concatMap (p: [ p ] ++ (p.panels or [ ])) (body.panels or [ ]);
+      exprs = lib.concatMap (p: map (t: t.expr or "") (p.targets or [ ])) panels;
+      vars = lib.concatMap (
+        v:
+        [ (v.definition or "") ]
+        ++ (if builtins.isAttrs (v.query or null) then [ (v.query.query or "") ] else [ (v.query or "") ])
+      ) (body.templating.list or [ ]);
+    in
+    exprs ++ vars
+  ) podmanDashboardBodies;
+  # Reads a container series other than `_info`.
+  readsPodmanContainerSeries =
+    q: lib.hasInfix "podman_container_" (builtins.replaceStrings [ "podman_container_info" ] [ "" ] q);
+  # Groups, filters or extracts by the `name` label (not `pod_name`).
+  usesNameLabel =
+    q:
+    builtins.match ".*[(, ]name[,) ].*" q != null || builtins.match ".*[{, ]name ?(=~|!~|!=|=).*" q != null;
+  joinsNameFromInfo = q: lib.hasInfix "group_left(name) podman_container_info" q;
+  podmanNameQueries = builtins.filter (
+    q: readsPodmanContainerSeries q && usesNameLabel q && !joinsNameFromInfo q
+  ) podmanDashboardQueries;
+  podmanExporterEnhancesMetrics = lib.hasInfix "--collector.enhance-metrics" podmanExporterScript;
+
   # The rule file text, read from the committed YAML — not through vmalert's
   # rendered farm, because this eval must not depend on a build. Alert names are
   # extracted from the same `- alert: <name>` shape the generic rules use.
@@ -1635,6 +1677,16 @@ let
     {
       assertion = lib.hasInfix "--web.listen-address=127.0.0.1:" podmanExporterScript;
       message = "The podman exporter does not bind loopback. Its /metrics lists every container on the host, which is not something to publish on the LAN.";
+    }
+    {
+      # BOX-348. The scan below must keep seeing the podman panels, or the
+      # next assertion passes vacuously.
+      assertion = builtins.any readsPodmanContainerSeries podmanDashboardQueries;
+      message = "The BOX-348 scan found no podman_container_* query in the lumquat or Overview dashboards. Either the panels moved or the scan broke; either way the `name` check below is no longer checking anything.";
+    }
+    {
+      assertion = podmanNameQueries == [ ] || podmanExporterEnhancesMetrics;
+      message = "These dashboard queries group, filter or list by `name` on a podman_container_* series, but the exporter only puts `name` on podman_container_info (no --collector.enhance-metrics in the launcher), so every container collapses into one series per host: ${builtins.toJSON podmanNameQueries}";
     }
     {
       assertion = builtins.length podmanJobs == 1;
