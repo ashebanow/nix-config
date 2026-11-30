@@ -633,6 +633,23 @@ let
   ourDashboardFiles = builtins.filter (f: !lib.hasPrefix "prebuilt-" f && f != overviewFile) dashboardFiles;
   ourDashboardUids = declaredUidsOf ourDashboardFiles;
 
+  # Every uid Grafana will actually provision: one per file in the provider
+  # directory, prebuilts included. The vendored VictoriaMetrics dashboards
+  # keep their *upstream* uids (wNf0q_kZk etc.), not their file names, so a
+  # link written as `/d/<file name>` is a guess and 404s (BOX-350). Checking
+  # links against this set, read from the bytes, is what makes that fail here.
+  provisionedDashboardUids = builtins.filter (u: u != null) (declaredUidsOf dashboardFiles);
+
+  # The uid a prebuilt dashboard declares, looked up by its link-farm key.
+  prebuiltUid =
+    name:
+    (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/prebuilt-${name}.json"))).uid;
+  stackDashboardUids = map prebuiltUid [
+    "victoriametrics"
+    "vmagent"
+    "vmalert"
+  ];
+
   # ── The narrow grid ────────────────────────────────────────────────
   #
   # "Readable without horizontal scrolling on an iPhone" cannot be observed
@@ -2024,24 +2041,20 @@ let
       # The other half of "the links match the dashboards": a link that names a
       # dashboard we do not ship is as broken as a dashboard we do not link to,
       # and it fails the same way — Grafana's not-found page.
+      #
+      # Checked against the uids every file in the provider directory
+      # declares — vendored prebuilts included — rather than a hand-kept list,
+      # because the hand-kept list is how BOX-350 happened: it agreed with the
+      # Overview's guessed `/d/victoriametrics` and both were wrong.
       assertion = lib.all (
-        h:
-        (lib.hasPrefix "/d/" h)
-        && (builtins.elem (builtins.substring 3 1000 h) (detailDashboardUids ++ [
-          "victoriametrics"
-          "vmagent"
-          "vmalert"
-        ]))
+        h: (lib.hasPrefix "/d/" h) && (builtins.elem (builtins.substring 3 1000 h) provisionedDashboardUids)
       ) overviewLinks;
-      message = "The Overview links to a dashboard that is not one of its documented targets (${lib.concatStringsSep ", " overviewLinks}). A dead drill-down link is indistinguishable from a dashboard that was never built.";
+      message = "The Overview links to a uid no provisioned dashboard declares (links: ${lib.concatStringsSep ", " overviewLinks}; provisioned uids: ${lib.concatStringsSep ", " provisionedDashboardUids}). A dead drill-down link is indistinguishable from a dashboard that was never built.";
     }
     {
-      assertion = lib.all (uid: builtins.elem "/d/${uid}" overviewLinks) [
-        "victoriametrics"
-        "vmagent"
-        "vmalert"
-      ];
-      message = "The Overview does not link to the VictoriaMetrics, vmagent and vmalert dashboards. BOX-322's \"monitoring the monitoring\" row is part of v1, and those are the pages that explain a missing series.";
+      # By the uid the vendored JSON declares, not by its file name (BOX-350).
+      assertion = lib.all (uid: builtins.elem "/d/${uid}" overviewLinks) stackDashboardUids;
+      message = "The Overview does not link to the VictoriaMetrics, vmagent and vmalert dashboards by the uids their vendored JSON declares (${lib.concatStringsSep ", " stackDashboardUids}). BOX-322's \"monitoring the monitoring\" row is part of v1, and those are the pages that explain a missing series.";
     }
     {
       # Relative, not absolute: the tailnet hostname changes with the tailnet
