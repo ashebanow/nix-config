@@ -96,6 +96,25 @@ rec {
     replacement = value;
   };
 
+  # A `metric_relabel_configs` rule that gives a VictoriaMetrics component's
+  # `vm_app_version` the upstream release format (BOX-349). nixpkgs builds the
+  # binaries with a bare version string (`version="1.154.1"`, measured on
+  # calamansi 2026-11-30), while the vendored dashboards pick their `job`
+  # variable with `version=~"victoria-metrics-.*"`, `"^vmagent.*"` or
+  # `"^vmalert.*"`. Prefixing at scrape time makes them resolve unchanged.
+  # Only a version starting with a digit is touched, so an upstream-format
+  # build passes through as-is. Metric stage, unlike `rewriteInstanceTo`:
+  # `version` is a label on the scraped series, not part of target identity.
+  prefixVmAppVersion = prefix: {
+    source_labels = [
+      "__name__"
+      "version"
+    ];
+    regex = "vm_app_version;([0-9].*)";
+    target_label = "version";
+    replacement = "${prefix}$1";
+  };
+
   # The whole Prometheus scrape config document. Named after the file the
   # service consumes so a reader can go straight from a rendered path to this
   # function.

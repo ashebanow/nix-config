@@ -95,6 +95,16 @@ _: {
         # `exec` is the point of the wrapper, so the exporter is PID 1 of the
         # unit and gets systemd's signals directly rather than inheriting a
         # shell that has to forward them.
+        #
+        # `--collector.enhance-metrics` (BOX-348): without it the exporter puts
+        # `name` (and `image`, `ports`) on `podman_container_info` only, and
+        # every other container series carries just `id`/`pod_id`/`pod_name`.
+        # The dashboards and ContainerCrashLooping group by `name`, so without
+        # the flag all containers collapse into one series per host. The flag
+        # copies the info labels onto every container series (checked against
+        # the v2.0.0 source: `updateInfo`/`updateStats` use the info label set
+        # when it is on), which fixes every consumer at once instead of a
+        # `group_left` join in each query.
         text = ''
           uid="$(id -u)"
           export XDG_RUNTIME_DIR="/run/user/$uid"
@@ -102,20 +112,22 @@ _: {
           exec ${pkgs.prometheus-podman-exporter}/bin/prometheus-podman-exporter \
             --web.listen-address=127.0.0.1:${toString config.my.observabilityPodmanExporterPort} \
             --collector.enable-all \
+            --collector.enhance-metrics \
             --collector.container-stats-timeout=10s
         '';
       };
 
       # Everything the agent scrapes, as the Prometheus document vmagent
-      # consumes. Three sources, in the order they matter:
+      # consumes. Four sources, in the order they matter:
       #
       #   node_exporter       the host itself (CPU, memory, disk, hwmon, drm)
       #   podman exporter     the containers (BOX-331), when there are any
+      #   vmagent             the agent's own /metrics (BOX-349)
       #   my.observability    whatever a feature module declared
       #
-      # Built as one list rather than three so a scrape-config collision is
+      # Built as one list rather than several so a scrape-config collision is
       # impossible by construction: `renderScrapeConfigs` keys by name, and
-      # "node" and "podman" are reserved here.
+      # "node", "podman" and "vmagent" are reserved here.
       scrapeConfig = {
         scrape_configs = [
           {
@@ -137,8 +149,23 @@ _: {
           ];
           relabel_configs = [ (obs.rewriteInstanceTo config.my.hostName) ];
         }
+        ++ [
+          # vmagent's own /metrics (BOX-349): the "who watches the watcher"
+          # layer, on every agent host, so a stalled collector shows up on the
+          # vmagent dashboard instead of as a quiet gap in everyone else's.
+          {
+            job_name = "vmagent";
+            static_configs = [ { targets = [ vmagentListenAddress ]; } ];
+            relabel_configs = [ (obs.rewriteInstanceTo config.my.hostName) ];
+            metric_relabel_configs = [ (obs.prefixVmAppVersion "vmagent-") ];
+          }
+        ]
         ++ obs.renderScrapeConfigs config.my.observability.scrapeTargets;
       };
+
+      # Where vmagent serves its own metrics. One value for both the listen
+      # flag and the self-scrape job, so they cannot point at different ports.
+      vmagentListenAddress = "127.0.0.1:8429";
 
       # ── Textfile checks (BOX-332) ────────────────────────────────────
       #
@@ -373,9 +400,10 @@ _: {
             # and system. That is more than v1's dashboards use (containers and pods),
             # but the extras are cheap API reads against the same socket and they are
             # what makes "is the model image still on disk" answerable later without
-            # another rebuild. `--collector.enhance-metrics` is NOT set: it puts every
-            # container label into every metric's label set, which multiplies series
-            # with no v1 consumer.
+            # another rebuild. `--collector.enhance-metrics` IS set (see the launcher
+            # above, BOX-348): without it `name` exists only on the `_info` series and
+            # every dashboard and alert that groups by container collapses to one
+            # series per host.
             #
             # `--collector.container-stats-timeout` is raised from upstream's 2 s: a
             # rootless podman `stats` call for a container holding a 31 GB model can
@@ -430,9 +458,11 @@ _: {
           prometheusConfig = scrapeConfig;
         };
 
-        # vmagent's own metrics are the "who watches the watcher" layer: the
-        # host's VictoriaMetrics scrapes this port, so a silent vmagent is
-        # visible. Loopback, like everything else on an agent host.
+        # vmagent's own metrics are the "who watches the watcher" layer: each
+        # agent scrapes this port itself (the `vmagent` job above) and ships
+        # the result with everything else, so a silent vmagent is visible.
+        # VictoriaMetrics scrapes nothing. Loopback, like everything else on an
+        # agent host.
         #
         # `remoteWrite.label` is not cosmetic and not optional here. Without it
         # every agent stamps its series with the *scraped target's* labels and
@@ -454,7 +484,7 @@ _: {
         # declared. The value is `my.hostName`, not the scraped instance, so it
         # identifies the machine that *collected* the sample.
         services.vmagent.extraArgs = [
-          "-httpListenAddr=127.0.0.1:8429"
+          "-httpListenAddr=${vmagentListenAddress}"
           "-remoteWrite.label=host=${config.my.hostName}"
         ];
 
