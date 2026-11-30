@@ -496,7 +496,7 @@
       "id": 33,
       "type": "stat",
       "title": "GPU temperature",
-      "description": "The hottest hwmon sensor that is a temperature reading, from the drm/amdgpu collector BOX-315 enabled. The red step is HotHardware's 90 °C. A host with no such sensor shows n/a rather than a false zero.",
+      "description": "The amdgpu edge temperature (the hwmon sensor labelled edge) of each host with an AMD GPU, named by host, from the drm/amdgpu collector BOX-315 enabled. Edge rather than junction because the 80/90 °C steps are edge limits (the red step is HotHardware's 90 °C) and junction runs well above edge by design. A host with no amdgpu chip shows n/a rather than a false zero or another chip's reading.",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 4, "w": 8, "x": 16, "y": 25 },
       "fieldConfig": {
@@ -520,7 +520,7 @@
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
         "colorMode": "background",
         "graphMode": "area",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "justifyMode": "auto",
         "orientation": "horizontal"
       },
@@ -528,9 +528,9 @@
         {
           "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
           "editorMode": "code",
-          "expr": "max(node_hwmon_temp_celsius{job=\"node\",sensor=~\"temp[0-9]+|.*(edge|junction|GPU).*\"})",
+          "expr": "max by (instance) (node_hwmon_temp_celsius{job=\"node\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{chip_name=\"amdgpu\"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"node\",label=\"edge\"})",
           "instant": true,
-          "legendFormat": "hottest",
+          "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ]
