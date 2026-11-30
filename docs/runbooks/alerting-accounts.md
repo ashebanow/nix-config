@@ -150,11 +150,21 @@ rendering helper in `lib/observability.nix`:
   `PUSHOVER_USER_KEY` through `secretspec run -P production -S alerting`, whose
   `envsubst` step expands the store's `${VAR}` template into a 0400 file in the
   unit's RuntimeDirectory. The store never contains a value.
-- **The healthchecks.io bridge** (`scripts/healthchecks-webhook.sh`, unit
-  `healthchecks-webhook@.service`) receives `HEALTHCHECKS_PING_URL` the same way,
-  and pings it once a minute for every firing `Watchdog` notification
-  Alertmanager routes to it. Alertmanager's `webhook_configs` can only POST
-  JSON; healthchecks.io wants a GET to a capability URL, hence the bridge.
+- **healthchecks.io** is pinged by Alertmanager itself: its `healthchecks`
+  receiver is a `webhook_configs` entry whose `url` is `${HEALTHCHECKS_PING_URL}`,
+  substituted by the same `envsubst` step. The `Watchdog` route repeats every
+  minute, so healthchecks.io receives one POST a minute. Ping URLs accept POST
+  as well as GET, and the JSON body is kept as the ping's diagnostic text.
+
+  There used to be a bash bridge in between (`healthchecks-webhook@.service`)
+  that re-issued the POST as a GET. It never delivered a ping: it ran with
+  `StandardInput=socket`, so secretspec's stderr warning became the "HTTP
+  response" Alertmanager read, and it never parsed or answered HTTP at all.
+  Every one of ~47k deliveries failed, the check stayed in its "new" state, and
+  each failed instance raised `SystemdUnitFailed`. To confirm the direct ping
+  works, look for recent pings on the check in the healthchecks.io UI, not just
+  for a quiet Alertmanager log. healthchecks.io answers `200 OK` even for an
+  unknown UUID or a rate-limited ping.
 
 So a green step 6 is still a prerequisite: without the values the units fail to
 start, and the Watchdog goes silent — which is the intended loud failure, but a
