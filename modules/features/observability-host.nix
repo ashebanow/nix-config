@@ -808,11 +808,10 @@
         # that is what keeps the tokens out of the store.
         #
         # `listenAddress` is loopback, restated because it is load bearing:
-        # vmalert and Grafana both reach it there, and nothing else has any
-        # business doing so. There is no firewall rule for it anywhere in this
-        # file and no Tailscale Serve entry — the Alertmanager UI is *never*
-        # published, per BOX-320. Silences are made through Grafana's
-        # Alertmanager datasource below.
+        # vmalert reaches it there, and nothing else has any business doing
+        # so. There is no firewall rule for it anywhere in this file and no
+        # Tailscale Serve entry — the Alertmanager UI is *never* published,
+        # per BOX-320. Grafana has no Alertmanager datasource (BOX-357).
         #
         # `checkConfig = false` is not a weakening: nixpkgs' amtool pass cannot
         # see the credential values (it runs in the sandbox with no environment),
