@@ -122,6 +122,43 @@ rec {
     scrape_configs = renderScrapeConfigs scrapeTargets;
   };
 
+  # ── Scrape config validation ───────────────────────────────────────────
+  #
+  # `vmagent -dryRun` is NOT strict about a malformed *job*. It rejects a broken
+  # top-level document, but for a bad regex, relabel action or similar inside one
+  # job it logs "skipping `scrape_config` for job_name=... because of error",
+  # carries on, and ends with "all the configs are ok; exiting with 0 status
+  # code" (BOX-349/BOX-355; vmagent 1.154.1). No flag changes that:
+  # `-promscrape.config.strictParse` (default true) only denies unknown fields,
+  # and `-promscrape.config.dryRun` behaves the same. At runtime vmagent drops
+  # the job the same way, so a broken job just vanishes.
+  #
+  # So the gate greps the log. It is a separate derivation from nixpkgs' own
+  # `checkConfig` (which stays on and still catches a bad top level) because that
+  # one's command line is not ours to extend.
+  mkScrapeConfigCheck =
+    {
+      pkgs,
+      vmagent,
+      prometheusConfig,
+    }:
+    pkgs.runCommand "vmagent-scrape-config-check"
+      {
+        nativeBuildInputs = [ vmagent ];
+        configFile = (pkgs.formats.yaml { }).generate "prometheusConfig.yaml" prometheusConfig;
+      }
+      ''
+        set -u
+        status=0
+        vmagent -promscrape.config="$configFile" -dryRun >log 2>&1 || status=$?
+        cat log
+        if [ "$status" -ne 0 ] || grep -Eq 'skipping .?scrape_config' log; then
+          echo "vmagent rejected a scrape job: -dryRun drops a malformed job and still exits 0, so this check fails on the 'skipping scrape_config' log line (BOX-355)" >&2
+          exit 1
+        fi
+        touch $out
+      '';
+
   # ── Dashboards ────────────────────────────────────────────────────────
   #
   # A dashboard provider watches a directory, so gathering every host's
@@ -167,6 +204,52 @@ rec {
         ) rulesets
       )
     );
+
+  # ── Expected hosts (BOX-358) ──────────────────────────────────────────
+  #
+  # `up{job="node"}` only exists for a host that has pushed at least once, so
+  # "how many hosts report" cannot be computed from `up` alone: a host that was
+  # never scraped (or whose agent died long enough for its series to go stale)
+  # is in neither the numerator nor the denominator. HostDown cannot see it
+  # either, since it looks for `up == 0`. The expected set therefore comes from
+  # config: one recording rule per agent host, `vector(1)` labelled with the
+  # same `host` the agent stamps on everything it pushes, and an alert on the
+  # difference. `hostNames` is `my.hostName` of every agent host.
+  expectedHostMetric = "observability:expected_host";
+
+  expectedHostsRuleset = hostNames: {
+    type = "metrics";
+    files = [
+      (builtins.toFile "observability-expected-hosts.rules.yaml" (
+        builtins.toJSON {
+          groups = [
+            {
+              name = "expected-hosts";
+              interval = "1m";
+              rules =
+                map (host: {
+                  record = expectedHostMetric;
+                  expr = "vector(1)";
+                  labels = { inherit host; };
+                }) hostNames
+                ++ [
+                  {
+                    alert = "HostNotReporting";
+                    expr = ''${expectedHostMetric} unless on(host) up{job="node"}'';
+                    "for" = "5m";
+                    labels.severity = "critical";
+                    annotations = {
+                      summary = "{{ $labels.host }} has no metrics at all";
+                      description = "The host is in the config but no node_exporter series for it exists: its agent never started shipping, or has been silent long enough for the series to expire. HostDown cannot fire without a series.";
+                    };
+                  }
+                ];
+            }
+          ];
+        }
+      ))
+    ];
+  };
 
   # The rulesets that belong to one vmalert instance. `type` is `metrics` or
   # `logs`, and it selects which datasource the files are evaluated against.
@@ -763,13 +846,13 @@ rec {
 
   # ── Grafana datasource UIDs ───────────────────────────────────────────
   #
-  # Fixed, because dashboards and the Alertmanager links inside them reference
-  # a datasource by UID and a generated UID would break them on every rebuild.
-  # VictoriaLogs was reserved before it existed (BOX-326) and is now provisioned
-  # by BOX-330; Alertmanager is still reserved and is BOX-329's.
+  # Fixed, because dashboards reference a datasource by UID and a generated UID
+  # would break them on every rebuild. VictoriaLogs was reserved before it
+  # existed (BOX-326) and is now provisioned by BOX-330. There is deliberately
+  # no Alertmanager entry: Grafana has unified alerting off, so its Alertmanager
+  # datasource plugin is unavailable (BOX-357).
   datasourceUids = {
     victoriaMetrics = "victoriametrics";
     victoriaLogs = "victorialogs";
-    alertmanager = "alertmanager";
   };
 }

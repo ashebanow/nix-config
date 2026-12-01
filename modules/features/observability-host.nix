@@ -246,7 +246,16 @@
         };
       };
 
-      allRules = defaultRules // gatheredRules;
+      # BOX-358: the expected host set, from the same gather as everything else.
+      # A host in the flake with the agent flag on is expected to report; the
+      # `host` label is `my.hostName`, which is what each agent stamps.
+      expectedHostNames = lib.sort (a: b: a < b) (
+        lib.mapAttrsToList (_: host: host.config.my.hostName) agentHosts
+      );
+
+      allRules = defaultRules // gatheredRules // {
+        expected-hosts = obs.expectedHostsRuleset expectedHostNames;
+      };
 
       # One vmalert instance per `type`, each with its own rule farm and
       # datasource: `metrics` rules are MetricsQL against VictoriaMetrics,
@@ -275,8 +284,10 @@
       # This is a derivation, not a check step in the docs, because the
       # acceptance criterion is that a malformed rule *fails the build*: a
       # vmalert unit that dies at start-up leaves alerting silently dead, which
-      # is the one failure this whole ticket exists to prevent. The same trick as
-      # the agent's `vmagent -dryRun` on its scrape config.
+      # is the one failure this whole ticket exists to prevent. The agent's scrape
+      # config has the same kind of build-time gate (`obs.mkScrapeConfigCheck`),
+      # though it needs more than `vmagent -dryRun`, which exits 0 on a malformed
+      # job.
       #
       # The check's *output* re-exports the same files by symlink, so no copy of
       # a rule ever exists in the store: there is one rendered directory and the
@@ -741,6 +752,15 @@
           # datasource and leaving every dashboard that links to it broken.
           provision.datasources.settings = {
             apiVersion = 1;
+            # Grafana keeps a provisioned datasource in its database after it
+            # leaves this list, so the one BOX-357 removed has to be deleted by
+            # name. Harmless once it is gone.
+            deleteDatasources = [
+              {
+                name = "Alertmanager";
+                orgId = 1;
+              }
+            ];
             datasources = [
               {
                 name = "VictoriaMetrics";
@@ -779,29 +799,6 @@
                 url = "http://127.0.0.1:${toString config.my.observabilityLogsPort}";
                 jsonData = { };
               }
-              {
-                # The Alertmanager here is Grafana's *silencing* path, not its
-                # datasource for alert rules: `unified_alerting` is off and
-                # vmalert owns evaluation (BOX-320). Grafana's Alertmanager
-                # datasource also renders a read-only view of what is firing,
-                # which is the only place Alertmanager's state is visible — its
-                # own UI is deliberately unpublished.
-                #
-                # Loopback, like the metrics datasource: both processes are on
-                # this host.
-                name = "Alertmanager";
-                uid = obs.datasourceUids.alertmanager;
-                type = "alertmanager";
-                access = "proxy";
-                url = "http://127.0.0.1:${toString config.my.observabilityAlertmanagerPort}";
-                jsonData = {
-                  # Without this Grafana infers receivers and templates by
-                  # probing endpoints the proxy cannot see, and the datasource
-                  # shows an error instead of the alert list.
-                  handleGrafanaManagedAlerts = false;
-                  implementation = "prometheus";
-                };
-              }
             ];
           };
 
@@ -831,11 +828,10 @@
         # that is what keeps the tokens out of the store.
         #
         # `listenAddress` is loopback, restated because it is load bearing:
-        # vmalert and Grafana both reach it there, and nothing else has any
-        # business doing so. There is no firewall rule for it anywhere in this
-        # file and no Tailscale Serve entry — the Alertmanager UI is *never*
-        # published, per BOX-320. Silences are made through Grafana's
-        # Alertmanager datasource below.
+        # vmalert reaches it there, and nothing else has any business doing
+        # so. There is no firewall rule for it anywhere in this file and no
+        # Tailscale Serve entry — the Alertmanager UI is *never* published,
+        # per BOX-320. Grafana has no Alertmanager datasource (BOX-357).
         #
         # `checkConfig = false` is not a weakening: nixpkgs' amtool pass cannot
         # see the credential values (it runs in the sandbox with no environment),

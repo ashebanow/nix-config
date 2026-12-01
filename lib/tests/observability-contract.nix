@@ -162,6 +162,21 @@ let
   dashboardProvider = builtins.elemAt flake.nixosConfigurations.calamansi.config.services.grafana.provision.dashboards.settings.providers 0;
   dashboardFiles = builtins.attrNames (builtins.readDir dashboardProvider.options.path);
 
+  # One reader for every dashboard JSON: file name in the provider directory ->
+  # parsed body. (BOX-359: it used to be copied at each call site.)
+  readDashboard =
+    f: builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"));
+
+  # One regex-capture helper. `regex` must hold exactly one capture group;
+  # `builtins.split` interleaves the text pieces (strings) with one list per
+  # match, so keeping the lists and taking each one's head yields the captures.
+  capturesOf =
+    regex: text: map builtins.head (builtins.filter builtins.isList (builtins.split regex text));
+
+  # Every panel, with the panels inside rows (collapsed or not) lifted out, so
+  # a check cannot miss a panel just because a row holds it.
+  flattenPanels = panels: builtins.concatMap (p: [ p ] ++ flattenPanels (p.panels or [ ])) panels;
+
   declaredDashboardKeys = builtins.attrNames (
     flake.nixosConfigurations.calamansi.config.my.observability.dashboards
   );
@@ -173,9 +188,7 @@ let
   # proves the bytes Grafana loads are the ones asserted, rather than proving
   # something about a file the farm might in principle not point at. Same shape
   # as `nodeExporterFullJson` below.
-  storage2DashboardJson = builtins.fromJSON (
-    builtins.readFile (dashboardProvider.options.path + "/storage2.json")
-  );
+  storage2DashboardJson = readDashboard "storage2.json";
 
   # ── BOX-330: the agent's always-on collectors ──────────────────────
   #
@@ -185,9 +198,7 @@ let
   hostCfg = flake.nixosConfigurations.calamansi.config;
   hostJournal = hostCfg.services.journald.upload;
 
-  nodeExporterFullJson = builtins.fromJSON (
-    builtins.readFile (dashboardProvider.options.path + "/prebuilt-node-exporter-full.json")
-  );
+  nodeExporterFullJson = readDashboard "prebuilt-node-exporter-full.json";
 
   # Enough of Node Exporter Full to prove the pinned bytes are the dashboard
   # and not an error page: its uid, its title, and the datasource variable
@@ -218,6 +229,15 @@ let
       d: d.uid == "victorialogs"
     ) hostCfg.services.grafana.provision.datasources.settings.datasources
   );
+
+  # ── BOX-357: no Alertmanager datasource while unified alerting is off ─
+  #
+  # Grafana only ships the Alertmanager datasource plugin with unified
+  # alerting, which is disabled (vmalert evaluates, BOX-320). Provisioning one
+  # anyway gives a datasource whose health check returns 500 plugin.unavailable.
+  provisionedDatasourceTypes = map (
+    d: d.type
+  ) hostCfg.services.grafana.provision.datasources.settings.datasources;
 
   # ── BOX-329: alert rules, gathered and rendered ─────────────────────
   #
@@ -265,6 +285,7 @@ let
         })
       ];
     };
+    expected-hosts = obsHelper.expectedHostsRuleset expectedHostNames;
   };
 
   committedRuleEntries = obsHelper.mkRuleFiles (
@@ -445,7 +466,7 @@ let
   podmanDashboardQueries = lib.concatMap (
     body:
     let
-      panels = lib.concatMap (p: [ p ] ++ (p.panels or [ ])) (body.panels or [ ]);
+      panels = flattenPanels (body.panels or [ ]);
       exprs = lib.concatMap (p: map (t: t.expr or "") (p.targets or [ ])) panels;
       vars = lib.concatMap (
         v:
@@ -478,10 +499,11 @@ let
   # join key, `max by (instance, name)`, and a field filter keeps only that key
   # and the values, so no frame can bring a stray label into the join.
   containersTable =
-    let
-      body = builtins.fromJSON (builtins.readFile lumquatDashboards.containers.path);
-    in
-    builtins.head (builtins.filter (p: p.title or "" == "Containers" && p.type == "table") body.panels);
+    builtins.head (
+      builtins.filter (p: p.title or "" == "Containers" && p.type == "table") (
+        flattenPanels (readDashboard "containers.json").panels
+      )
+    );
   containersTableJoinedTargets = builtins.filter (
     t: builtins.match "max by \\(instance, name\\) \\(.*\\)" t.expr != null
   ) containersTable.targets;
@@ -582,10 +604,7 @@ let
   # dashboard whose datasource UID is wrong renders empty, which looks exactly
   # like "no data yet" — so the UID is asserted, not eyeballed.
   bifrostDashboard =
-    if builtins.elem "bifrost.json" dashboardFiles then
-      builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/bifrost.json"))
-    else
-      { };
+    if builtins.elem "bifrost.json" dashboardFiles then readDashboard "bifrost.json" else { };
 
   # A panel and each of its targets must both name the datasource: Grafana
   # resolves the panel-level one for display, and a target with no `datasource`
@@ -604,7 +623,7 @@ let
   bifrostDashboardDatasources_raw = builtins.concatMap (
     panel:
     [ (uidOf (panel.datasource or "")) ] ++ map (t: uidOf (t.datasource or "")) (panel.targets or [ ])
-  ) bifrostDashboard.panels or [ ];
+  ) (flattenPanels (bifrostDashboard.panels or [ ]));
 
   bifrostDashboardDatasources = builtins.filter (d: d != "") bifrostDashboardDatasources_raw;
 
@@ -622,12 +641,10 @@ let
   overviewFile = builtins.baseNameOf homeDashboardPath;
 
   overviewDashboard =
-    if builtins.elem overviewFile dashboardFiles then
-      builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${overviewFile}"))
-    else
-      { };
+    if builtins.elem overviewFile dashboardFiles then readDashboard overviewFile else { };
 
-  overviewPanels = overviewDashboard.panels or [ ];
+  # Flattened: a panel inside a collapsed row is still a panel on the page.
+  overviewPanels = flattenPanels (overviewDashboard.panels or [ ]);
 
   # Every hyperlink a reader can click, flattened out of the `text` panels.
   # Every link on this dashboard is one: the sections are `text` panels and the
@@ -638,12 +655,9 @@ let
   #
   # One capture group, so `split` hands back exactly the path for each link and
   # the interleaved text pieces can be dropped by keeping only the lists.
-  hrefsInText =
-    text:
-    map builtins.head (
-      builtins.filter (group: group != [ ]) (builtins.filter builtins.isList (builtins.split "href=\"([^\"]*)\"" text))
-    );
-  overviewLinks = builtins.concatMap (p: if p.type == "text" then hrefsInText (p.options.content or "") else [ ]) overviewPanels;
+  overviewLinks = builtins.concatMap (
+    p: if p.type == "text" then capturesOf "href=\"([^\"]*)\"" (p.options.content or "") else [ ]
+  ) overviewPanels;
 
 
   # The detail dashboards of BOX-322's list, by the uid each one actually
@@ -662,16 +676,26 @@ let
 
   # The uid each of our own dashboards declares, read from the directory, so
   # the list above is checked against reality instead of trusted.
-  declaredUidsOf =
-    files:
-    map (f: (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"))).uid or null) files;
-  ourDashboardFiles = builtins.filter (f: !lib.hasPrefix "prebuilt-" f && f != overviewFile) dashboardFiles;
-  ourDashboardUids = declaredUidsOf ourDashboardFiles;
+  declaredUidsOf = files: map (f: (readDashboard f).uid or null) files;
+  # Our own dashboards: every provisioned file except the vendored `prebuilt-*`
+  # ones (upstream JSON, not ours to police). The Overview is one of them; the
+  # four detail dashboards are the same list without it.
+  ownDashboardFiles = builtins.filter (f: !lib.hasPrefix "prebuilt-" f) dashboardFiles;
+  ownDetailDashboardFiles = builtins.filter (f: f != overviewFile) ownDashboardFiles;
+  ourDashboardUids = declaredUidsOf ownDetailDashboardFiles;
+  # Named, not counted, so a guard fails by saying which dashboard went missing.
+  expectedOwnDashboardFiles = [
+    overviewFile
+    "containers.json"
+    "llm.json"
+    "bifrost.json"
+    "storage2.json"
+  ];
 
   # ── BOX-352: every query string our own dashboards send ─────────────
   #
-  # Every feature dashboard (`featureDashboardFiles`: Overview included,
-  # the vendored prebuilts excluded — upstream JSON, not ours to police) as
+  # Every one of our dashboards (`ownDashboardFiles`: Overview included,
+  # the vendored prebuilts excluded) as
   # Grafana serves it, walked recursively for the PromQL it will actually run: panel `expr`s and
   # the templating `query`/`definition` strings. Descriptions are prose and are
   # deliberately not scanned, so a panel may *explain* a metric it no longer
@@ -698,8 +722,8 @@ let
     map (q: {
       file = f;
       expr = q;
-    }) (queryStringsOf (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"))))
-  ) featureDashboardFiles;
+    }) (queryStringsOf (readDashboard f))
+  ) ownDashboardFiles;
 
   # `X or vector(0)` turns "X is absent" into a plausible 0, which is how the
   # LLM *KV cache in use* stat read 0% for a metric llama.cpp no longer emits.
@@ -720,6 +744,19 @@ let
     q: lib.hasInfix "llamacpp:kv_cache_" q.expr
   ) featureDashboardQueries;
 
+  # BOX-356: a restart is counted per (instance, name), never per container id.
+  # A quadlet restart often recreates the container under a new id, so
+  # `changes(podman_container_started_seconds[w])` sees the new id's series start
+  # at its first value and counts nothing. The counted shape reduces to the
+  # newest start per name first, then takes changes() over a subquery.
+  barePerIdRestartQueries = builtins.filter (
+    q: lib.hasInfix "changes(podman_container_started_seconds" q.expr
+  ) featureDashboardQueries;
+  restartQueries = builtins.filter (
+    q: lib.hasInfix "podman_container_started_seconds" q.expr && lib.hasInfix "changes(" q.expr
+  ) featureDashboardQueries;
+  perNameRestartShape = "changes(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[";
+
   # Every uid Grafana will actually provision: one per file in the provider
   # directory, prebuilts included. The vendored VictoriaMetrics dashboards
   # keep their *upstream* uids (wNf0q_kZk etc.), not their file names, so a
@@ -728,9 +765,7 @@ let
   provisionedDashboardUids = builtins.filter (u: u != null) (declaredUidsOf dashboardFiles);
 
   # The uid a prebuilt dashboard declares, looked up by its link-farm key.
-  prebuiltUid =
-    name:
-    (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/prebuilt-${name}.json"))).uid;
+  prebuiltUid = name: (readDashboard "prebuilt-${name}.json").uid;
   stackDashboardUids = map prebuiltUid [
     "victoriametrics"
     "vmagent"
@@ -810,17 +845,11 @@ let
   # every `$var` / `${var}` / `${var:fmt}` in a target `expr`, and every
   # `repeat`, must name a `templating` variable. Grafana's own `$__…` globals
   # ($__interval, $__rate_interval, $__range, …) are defined by Grafana itself.
-  featureDashboardFiles = ourDashboardFiles ++ lib.optional (builtins.elem overviewFile dashboardFiles) overviewFile;
-  flattenPanels = panels: builtins.concatMap (p: [ p ] ++ flattenPanels (p.panels or [ ])) panels;
-  varsInExpr =
-    expr:
-    map builtins.head (
-      builtins.filter builtins.isList (builtins.split "\\$\\{?([A-Za-z_][A-Za-z0-9_]*)" expr)
-    );
+  varsInExpr = capturesOf "\\$\\{?([A-Za-z_][A-Za-z0-9_]*)";
   undefinedDashboardVars = builtins.concatMap (
     f:
     let
-      d = builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"));
+      d = readDashboard f;
       panels = flattenPanels (d.panels or [ ]);
       defined = map (v: v.name) (d.templating.list or [ ]);
       used =
@@ -830,7 +859,7 @@ let
     map (v: "${f}: \$${v}") (
       builtins.filter (v: !lib.hasPrefix "__" v && !builtins.elem v defined) (lib.unique used)
     )
-  ) featureDashboardFiles;
+  ) ownDashboardFiles;
 
   overviewText = builtins.toJSON overviewDashboard;
 
@@ -868,15 +897,26 @@ let
   # instead. Every feature dashboard is checked (prebuilts are vendored
   # upstream bytes, not ours to shape), and row-nested panels are included.
   unifiedAlertingEnabled = hostCfg.services.grafana.settings.unified_alerting.enabled or true;
-  # `featureDashboardFiles` and `flattenPanels` are the BOX-347 helpers above.
+  # `ownDashboardFiles` and `flattenPanels` are the shared helpers above.
   alertlistDashboardFiles = builtins.filter (
-    f:
-    builtins.any (p: (p.type or "") == "alertlist") (
-      flattenPanels
-        (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"))).panels or [ ]
-    )
-  ) featureDashboardFiles;
+    f: builtins.any (p: (p.type or "") == "alertlist") (flattenPanels (readDashboard f).panels or [ ])
+  ) ownDashboardFiles;
   overviewFiringNow = builtins.head overviewPanels;
+
+  # BOX-358: the expected-host set, from the same gather the rules use, and the
+  # two Overview panels that must not spell it out.
+  expectedHostNames = lib.sort (a: b: a < b) (
+    lib.mapAttrsToList (_: host: host.config.my.hostName) (
+      lib.filterAttrs (_: host: host.config.my.observabilityAgent or false) flake.nixosConfigurations
+    )
+  );
+  expectedHostsPanelDescriptions = map (p: p.description or "") (
+    builtins.filter (p: p.id == 10 || p.id == 11) overviewPanels
+  );
+  reportingExprs = builtins.concatMap (p: map (t: t.expr or "") (p.targets or [ ])) (
+    builtins.filter (p: p.title or "" == "Reporting") overviewPanels
+  );
+  expectedHostsRulesText = builtins.readFile (builtins.head (obsHelper.expectedHostsRuleset expectedHostNames).files);
 
   # BOX-351: the GPU temperature panel, by title. Every hwmon sensor is named
   # `tempN`, so a `sensor=` filter matches every chip on every host — it read a
@@ -1533,6 +1573,14 @@ let
       message = "The VictoriaLogs datasource does not use the reserved `victorialogs` UID. Every dashboard written between BOX-326 and now points at that literal.";
     }
 
+    # BOX-357 — a datasource whose plugin Grafana cannot load is a dead entry.
+    {
+      assertion =
+        hostCfg.services.grafana.settings.unified_alerting.enabled
+        || !(builtins.elem "alertmanager" provisionedDatasourceTypes);
+      message = "Grafana provisions an `alertmanager` datasource while `unified_alerting` is disabled. The plugin is unavailable then (health returns 500 plugin.unavailable), and nothing uses it (BOX-357).";
+    }
+
     # Seam 4 — the committed lumquat agent.
     {
       assertion = lumquat.my.observabilityAgent;
@@ -1658,6 +1706,7 @@ let
       # off (`genericOnlyRuleFiles`), not against the committed farm.
       assertion =
         genericOnlyRuleFiles == [
+          "expected-hosts.0.yaml"
           "generic.0.yaml"
           "generic.1.yaml"
         ];
@@ -1714,6 +1763,7 @@ let
         committedRuleFiles == [
           "calamansi-archive.0.yaml"
           "calamansi-storage2.0.yaml"
+          "expected-hosts.0.yaml"
           "generic.0.yaml"
           "generic.1.yaml"
           "lumquat-bifrost.0.yaml"
@@ -1929,8 +1979,8 @@ let
     }
     {
       assertion =
-        lib.hasInfix "changes(podman_container_started_seconds" llmRulesText
-        && lib.hasInfix "[15m]" llmRulesText;
+        lib.hasInfix "changes(max by (instance, name) (podman_container_started_seconds" llmRulesText
+        && lib.hasInfix "[15m:1m]" llmRulesText;
       message = "ContainerCrashLooping no longer counts restarts from podman_container_started_seconds over 15m. The exporter has no restart counter, so that changes() is the only exact restart count available; BOX-320's threshold is '>3 in 15 min'.";
     }
     {
@@ -1990,6 +2040,15 @@ let
       message = "A feature dashboard expression ends in `or vector(0)`, which renders an absent metric as 0 instead of No data (BOX-352). Only `count(<selector> == <n>) or vector(0)` is exempt. Offenders: ${
         lib.concatMapStringsSep "; " (q: "${q.file}: ${q.expr}") orVectorZeroOffenders
       }";
+    }
+    {
+      assertion =
+        barePerIdRestartQueries == [ ]
+        && !lib.hasInfix "changes(podman_container_started_seconds" llmRulesText
+        && restartQueries != [ ]
+        && builtins.all (q: lib.hasInfix perNameRestartShape q.expr) restartQueries
+        && lib.hasInfix perNameRestartShape llmRulesText;
+      message = "A restart count (dashboard query or ContainerCrashLooping) uses bare `changes(podman_container_started_seconds[...])`, which is per container id and misses a restart that recreates the container under a new id (BOX-356). Use `changes(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[<window>:1m])`. Offending dashboard queries: ${builtins.toJSON barePerIdRestartQueries}";
     }
     {
       assertion = removedLlamacppMetricQueries == [ ];
@@ -2291,8 +2350,10 @@ let
     {
       # Without this the check above passes vacuously if the gather ever drops
       # the files it walks.
-      assertion = builtins.length featureDashboardFiles >= 5;
-      message = "Fewer than five feature dashboards (overview, containers, llm, bifrost, storage2) were found in Grafana's provider directory, so the undefined-variable check above is not looking at them.";
+      assertion = lib.all (f: builtins.elem f ownDashboardFiles) expectedOwnDashboardFiles;
+      message = "The walk over our own dashboards is missing ${
+        lib.concatStringsSep ", " (lib.subtractLists ownDashboardFiles expectedOwnDashboardFiles)
+      } (expected: ${lib.concatStringsSep ", " expectedOwnDashboardFiles}), so the undefined-variable and other per-dashboard checks are not looking at it.";
     }
 
     # The narrow grid, numerically. This is the closest a Nix eval can get to
@@ -2333,6 +2394,33 @@ let
     {
       assertion = lib.all (n: builtins.elem n allAlertNames) overviewAlertBoundNames;
       message = "A rule the Overview's status panels mirror (${lib.concatStringsSep ", " overviewAlertBoundNames}) is not among the committed alert names. Either a rule was renamed and the dashboard kept the old shape, or the panel was written against something that never existed.";
+    }
+
+    # BOX-358: the set of hosts the Overview reports on comes from config, not
+    # from the text of a panel and not from whichever `up` series happen to
+    # exist. A host that never pushed has no `up` series, so a ratio over
+    # `count(up)` reads 100% with the host missing.
+    {
+      assertion = lib.all (
+        text: !(lib.any (h: lib.hasInfix h text) expectedHostNames)
+      ) expectedHostsPanelDescriptions;
+      message = "The Overview's Hosts text panel or Reporting stat names a host (${lib.concatStringsSep ", " expectedHostNames}) in its description. The host list is config; a description that spells it out goes stale the day a host is added.";
+    }
+    {
+      assertion =
+        reportingExprs != [ ] && lib.all (e: lib.hasInfix obsHelper.expectedHostMetric e) reportingExprs;
+      message = "A Reporting target does not read `${obsHelper.expectedHostMetric}`. Without the config-derived expected set, a host that has never been scraped is in neither the numerator nor the denominator and the panel reads 100%.";
+    }
+    {
+      assertion =
+        expectedHostNames != [ ]
+        && lib.all (
+          h: lib.hasInfix ''"record":"${obsHelper.expectedHostMetric}"'' expectedHostsRulesText
+          && lib.hasInfix ''"host":"${h}"'' expectedHostsRulesText
+        ) expectedHostNames
+        && lib.hasInfix "HostNotReporting" expectedHostsRulesText
+        && lib.hasInfix "unless on(host) up{job=\\\"node\\\"}" expectedHostsRulesText;
+      message = "The expected-hosts ruleset does not declare one `${obsHelper.expectedHostMetric}` series per agent host plus a HostNotReporting alert comparing it to `up{job=\"node\"}`. HostDown cannot see a host with no series.";
     }
 
     # BOX-351: the GPU temperature panel reads only an amdgpu chip's `edge`

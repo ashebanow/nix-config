@@ -42,13 +42,13 @@
       "id": 3,
       "type": "stat",
       "title": "Restarts in the last hour",
-      "description": "The exporter has no restart counter. podman_container_started_seconds is the container's start time as a unix timestamp, so changes() over it is the restart count — the same construction ContainerCrashLooping uses at 15m.",
+      "description": "The exporter has no restart counter. podman_container_started_seconds is the container's start time as a unix timestamp, so changes() over it is the restart count. It is taken over the newest start per (instance, name), not per container id, because a quadlet restart often recreates the container under a new id (BOX-356) — the same construction ContainerCrashLooping uses at 15m.",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
       "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 4 }] }, "color": { "mode": "thresholds" } }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "background", "graphMode": "none", "textMode": "value" },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "sum(max by (instance, name) (changes(podman_container_started_seconds{job=\"podman\"}[1h])))", "instant": true, "legendFormat": "restarts", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "sum(max by (instance, name) (changes(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[1h:1m])))", "instant": true, "legendFormat": "restarts", "refId": "A" }
       ]
     },
     {
@@ -89,7 +89,7 @@
         { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_health{job=\"podman\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "B" },
         { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) ((podman_container_started_seconds{job=\"podman\"} > 0 and on (instance, id) podman_container_state{job=\"podman\"} == 2) * 1000)", "format": "table", "instant": true, "legendFormat": "", "refId": "C" },
         { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_exit_code{job=\"podman\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "D" },
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (changes(podman_container_started_seconds{job=\"podman\"}[1h]))", "format": "table", "instant": true, "legendFormat": "", "refId": "E" },
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (changes(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[1h:1m]))", "format": "table", "instant": true, "legendFormat": "", "refId": "E" },
         { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_mem_usage_bytes{job=\"podman\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "F" },
         { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_mem_limit_bytes{job=\"podman\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "G" },
         { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (rate(podman_container_cpu_seconds_total{job=\"podman\"}[5m]))", "format": "table", "instant": true, "legendFormat": "", "refId": "H" }
@@ -144,13 +144,13 @@
       "id": 31,
       "type": "timeseries",
       "title": "Container restarts",
-      "description": "changes() over podman_container_started_seconds, the exporter's only per-container start-time signal. This is the series ContainerCrashLooping thresholds at 15m.",
+      "description": "changes() over the newest podman_container_started_seconds per (instance, name), the exporter's only per-container start-time signal; per name rather than per id so a recreated container still counts (BOX-356). This is the series ContainerCrashLooping thresholds at 15m.",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 21 },
       "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "bars", "lineWidth": 1, "fillOpacity": 30, "showPoints": "never" }, "color": { "mode": "palette-classic" } }, "overrides": [] },
       "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (changes(podman_container_started_seconds{job=\"podman\"}[15m]))", "legendFormat": "{{ instance }} / {{ name }}", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (changes(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[15m:1m]))", "legendFormat": "{{ instance }} / {{ name }}", "refId": "A" }
       ]
     }
   ],
