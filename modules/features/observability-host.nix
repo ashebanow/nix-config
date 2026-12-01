@@ -743,6 +743,15 @@
           # datasource and leaving every dashboard that links to it broken.
           provision.datasources.settings = {
             apiVersion = 1;
+            # Grafana keeps a provisioned datasource in its database after it
+            # leaves this list, so the one BOX-357 removed has to be deleted by
+            # name. Harmless once it is gone.
+            deleteDatasources = [
+              {
+                name = "Alertmanager";
+                orgId = 1;
+              }
+            ];
             datasources = [
               {
                 name = "VictoriaMetrics";
