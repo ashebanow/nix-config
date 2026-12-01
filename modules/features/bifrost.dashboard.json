@@ -22,7 +22,7 @@
       "id": 2,
       "type": "stat",
       "title": "logs.db size",
-      "description": "On-disk size, freelist included. This is the number that grew to 1.63 GB in BOX-202; the weekly vacuum is what returns reclaimed pages to the filesystem.",
+      "description": "On-disk size, freelist included. This is the number that grew to 1.63 GB in BOX-202; the weekly vacuum is what returns reclaimed pages to the filesystem. Steady state is ~4 GiB of live data under 7-day retention; red is BifrostLogGrowth's 8 GiB total-size limit, orange at 6 GiB is that limit coming into view.",
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
       "gridPos": { "h": 5, "w": 5, "x": 0, "y": 1 },
       "targets": [
@@ -45,8 +45,8 @@
             "mode": "absolute",
             "steps": [
               { "color": "green", "value": null },
-              { "color": "yellow", "value": 524288000 },
-              { "color": "red", "value": 1073741824 }
+              { "color": "orange", "value": 6442450944 },
+              { "color": "red", "value": 8589934592 }
             ]
           }
         },

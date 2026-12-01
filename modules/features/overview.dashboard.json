@@ -604,7 +604,7 @@
       "id": 41,
       "type": "stat",
       "title": "logs.db size",
-      "description": "On-disk size, freelist included. The red step is BifrostLogGrowth's 1 GiB total, and the orange one is BOX-207's original 1.63 GB incident trimmed to a warning at 512 MiB.",
+      "description": "On-disk size, freelist included. The red step is BifrostLogGrowth's 8 GiB total-size limit, and orange at 6 GiB is that limit coming into view. Steady state is ~4 GiB: bifrost keeps full prompts and responses for 7 days, so the size is live data, not freelist.",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 4, "w": 8, "x": 0, "y": 32 },
       "fieldConfig": {
@@ -615,8 +615,8 @@
             "mode": "absolute",
             "steps": [
               { "color": "green", "value": null },
-              { "color": "orange", "value": 536870912 },
-              { "color": "red", "value": 1073741824 }
+              { "color": "orange", "value": 6442450944 },
+              { "color": "red", "value": 8589934592 }
             ]
           },
           "color": { "mode": "thresholds" },

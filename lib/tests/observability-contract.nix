@@ -2208,6 +2208,22 @@ let
         && lib.hasInfix "> 8 * 1024^3" text;
       message = "The bifrost rule file no longer carries its decided thresholds: a `bifrost:logs_db_growth_mib_per_day` recording rule, a `BifrostLogGrowth` alert at 200 MB/day (BOX-320) and an 8 GiB total (raised from BOX-320's 1 GB once coding-agent traffic put the steady state at ~4.3 GB).";
     }
+    # Every thresholded logs.db size panel turns red at the alert's 8 GiB, not
+    # below it: the panels kept the old 1 GiB red after the alert was raised, so
+    # the ~4 GiB steady state read as an emergency nothing was alerting on.
+    {
+      assertion =
+        let
+          sizePanels = builtins.filter (
+            p:
+            builtins.any (t: lib.hasInfix "bifrost_logs_db_size_bytes" (t.expr or "")) (p.targets or [ ])
+            && (p.fieldConfig.defaults.thresholds or null) != null
+          ) (builtins.concatMap (f: flattenPanels ((readDashboard f).panels or [ ])) ownDashboardFiles);
+          redStep = p: (lib.last p.fieldConfig.defaults.thresholds.steps).value;
+        in
+        sizePanels != [ ] && builtins.all (p: redStep p == 8 * 1024 * 1024 * 1024) sizePanels;
+      message = "A logs.db size panel's red threshold is not BifrostLogGrowth's 8 GiB total-size limit; keep the panel and the alert in step.";
+    }
 
     # The dashboard reaches Grafana's provider directory, and its panels query
     # the datasource UID that is actually provisioned.
