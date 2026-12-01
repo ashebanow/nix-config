@@ -465,14 +465,27 @@ _: {
         # nixpkgs' module always passes `-remoteWrite.tmpDataPath` when a
         # remote-write URL is set, so samples survive a vmagent restart, a
         # calamansi reboot, or a network outage, and are delivered when the
-        # path comes back. `checkConfig` runs `vmagent -dryRun` over the
-        # rendered scrape config at build time, so a malformed target fails the
-        # build rather than the host.
+        # path comes back. nixpkgs' `checkConfig` runs `vmagent -dryRun` over the
+        # rendered scrape config at build time, but that only fails a broken
+        # top-level document: a malformed *job* (bad regex, bad relabel action) is
+        # logged as "skipping scrape_config" and dropped with exit 0 (BOX-355).
+        # `obs.mkScrapeConfigCheck` below closes that gap by failing on that log
+        # line, and `system.checks` puts it in the toplevel build.
         services.vmagent = {
           enable = true;
           remoteWrite.url = "http://${config.my.observabilityHostAddress}:${toString config.my.observabilityIngestPort}/api/v1/write";
           prometheusConfig = scrapeConfig;
         };
+
+        # Evaluated from the *final* `prometheusConfig`, so the observability
+        # host's extra jobs (merged in observability-host.nix) are covered too.
+        system.checks = [
+          (obs.mkScrapeConfigCheck {
+            inherit pkgs;
+            vmagent = config.services.vmagent.package;
+            prometheusConfig = config.services.vmagent.prometheusConfig;
+          })
+        ];
 
         # vmagent's own metrics are the "who watches the watcher" layer: each
         # agent scrapes this port itself (the `vmagent` job above) and ships

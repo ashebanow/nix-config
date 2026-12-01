@@ -122,6 +122,43 @@ rec {
     scrape_configs = renderScrapeConfigs scrapeTargets;
   };
 
+  # ── Scrape config validation ───────────────────────────────────────────
+  #
+  # `vmagent -dryRun` is NOT strict about a malformed *job*. It rejects a broken
+  # top-level document, but for a bad regex, relabel action or similar inside one
+  # job it logs "skipping `scrape_config` for job_name=... because of error",
+  # carries on, and ends with "all the configs are ok; exiting with 0 status
+  # code" (BOX-349/BOX-355; vmagent 1.154.1). No flag changes that:
+  # `-promscrape.config.strictParse` (default true) only denies unknown fields,
+  # and `-promscrape.config.dryRun` behaves the same. At runtime vmagent drops
+  # the job the same way, so a broken job just vanishes.
+  #
+  # So the gate greps the log. It is a separate derivation from nixpkgs' own
+  # `checkConfig` (which stays on and still catches a bad top level) because that
+  # one's command line is not ours to extend.
+  mkScrapeConfigCheck =
+    {
+      pkgs,
+      vmagent,
+      prometheusConfig,
+    }:
+    pkgs.runCommand "vmagent-scrape-config-check"
+      {
+        nativeBuildInputs = [ vmagent ];
+        configFile = (pkgs.formats.yaml { }).generate "prometheusConfig.yaml" prometheusConfig;
+      }
+      ''
+        set -u
+        status=0
+        vmagent -promscrape.config="$configFile" -dryRun >log 2>&1 || status=$?
+        cat log
+        if [ "$status" -ne 0 ] || grep -Eq 'skipping .?scrape_config' log; then
+          echo "vmagent rejected a scrape job: -dryRun drops a malformed job and still exits 0, so this check fails on the 'skipping scrape_config' log line (BOX-355)" >&2
+          exit 1
+        fi
+        touch $out
+      '';
+
   # ── Dashboards ────────────────────────────────────────────────────────
   #
   # A dashboard provider watches a directory, so gathering every host's
