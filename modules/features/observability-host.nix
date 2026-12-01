@@ -275,8 +275,10 @@
       # This is a derivation, not a check step in the docs, because the
       # acceptance criterion is that a malformed rule *fails the build*: a
       # vmalert unit that dies at start-up leaves alerting silently dead, which
-      # is the one failure this whole ticket exists to prevent. The same trick as
-      # the agent's `vmagent -dryRun` on its scrape config.
+      # is the one failure this whole ticket exists to prevent. The agent's scrape
+      # config has the same kind of build-time gate (`obs.mkScrapeConfigCheck`),
+      # though it needs more than `vmagent -dryRun`, which exits 0 on a malformed
+      # job.
       #
       # The check's *output* re-exports the same files by symlink, so no copy of
       # a rule ever exists in the store: there is one rendered directory and the
