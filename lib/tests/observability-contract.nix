@@ -136,6 +136,19 @@ let
   lumquatNodeExporterTarget = "127.0.0.1:${toString lumquat.services.prometheus.exporters.node.port}";
   lumquatCollectors = lumquat.services.prometheus.exporters.node.enabledCollectors;
 
+  # BOX-353: every committed agent host, found by its flag rather than listed,
+  # so a host added later is covered without editing this file.
+  agentHosts = lib.filterAttrs (
+    _: h: h.config.my.observabilityAgent or false
+  ) flake.nixosConfigurations;
+  agentHostsMissing =
+    collectorOrFlag: pick:
+    builtins.attrNames (
+      lib.filterAttrs (
+        _: h: !builtins.elem collectorOrFlag (pick h.config.services.prometheus.exporters.node)
+      ) agentHosts
+    );
+
   # The remote-write URL a host that is not the observability host must *not*
   # have: its own loopback. Computed rather than written out so the assertion
   # does not go stale if the default port changes.
@@ -655,6 +668,75 @@ let
   ourDashboardFiles = builtins.filter (f: !lib.hasPrefix "prebuilt-" f && f != overviewFile) dashboardFiles;
   ourDashboardUids = declaredUidsOf ourDashboardFiles;
 
+  # ── BOX-352: every query string our own dashboards send ─────────────
+  #
+  # Every feature dashboard (`featureDashboardFiles`: Overview included,
+  # the vendored prebuilts excluded — upstream JSON, not ours to police) as
+  # Grafana serves it, walked recursively for the PromQL it will actually run: panel `expr`s and
+  # the templating `query`/`definition` strings. Descriptions are prose and are
+  # deliberately not scanned, so a panel may *explain* a metric it no longer
+  # queries.
+  queryKeys = [
+    "expr"
+    "query"
+    "definition"
+  ];
+  queryStringsOf =
+    v:
+    if builtins.isAttrs v then
+      lib.concatLists (
+        lib.mapAttrsToList (
+          k: x: if builtins.elem k queryKeys && builtins.isString x then [ x ] else queryStringsOf x
+        ) v
+      )
+    else if builtins.isList v then
+      lib.concatMap queryStringsOf v
+    else
+      [ ];
+  featureDashboardQueries = lib.concatMap (
+    f:
+    map (q: {
+      file = f;
+      expr = q;
+    }) (queryStringsOf (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"))))
+  ) featureDashboardFiles;
+
+  # `X or vector(0)` turns "X is absent" into a plausible 0, which is how the
+  # LLM *KV cache in use* stat read 0% for a metric llama.cpp no longer emits.
+  # One shape is exempt because there an empty result genuinely *is* zero:
+  # `count(<selector> == <n>) or vector(0)` counts series in a given state,
+  # and no series in that state is the answer 0, not a missing metric.
+  orVectorZeroOffenders = builtins.filter (
+    q:
+    lib.hasInfix "or vector(0)" q.expr && builtins.match "count\\(.* == [0-9]+\\) or vector\\(0\\)" q.expr == null
+  ) featureDashboardQueries;
+
+  # llama.cpp removed `kv_cache_usage_ratio` and `kv_cache_tokens` from
+  # llama-server's /metrics upstream (ggml-org/llama.cpp ef22b3e4a, which
+  # documents the removal); lumquat's build (b10685, 17252c769) emits neither
+  # and has no flag that restores them. A query for either is a panel that can
+  # only ever read No data.
+  removedLlamacppMetricQueries = builtins.filter (
+    q: lib.hasInfix "llamacpp:kv_cache_" q.expr
+  ) featureDashboardQueries;
+
+  # Every uid Grafana will actually provision: one per file in the provider
+  # directory, prebuilts included. The vendored VictoriaMetrics dashboards
+  # keep their *upstream* uids (wNf0q_kZk etc.), not their file names, so a
+  # link written as `/d/<file name>` is a guess and 404s (BOX-350). Checking
+  # links against this set, read from the bytes, is what makes that fail here.
+  provisionedDashboardUids = builtins.filter (u: u != null) (declaredUidsOf dashboardFiles);
+
+  # The uid a prebuilt dashboard declares, looked up by its link-farm key.
+  prebuiltUid =
+    name:
+    (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/prebuilt-${name}.json"))).uid;
+  stackDashboardUids = map prebuiltUid [
+    "victoriametrics"
+    "vmagent"
+    "vmalert"
+  ];
+
   # ── The narrow grid ────────────────────────────────────────────────
   #
   # "Readable without horizontal scrolling on an iPhone" cannot be observed
@@ -690,13 +772,11 @@ let
   overviewSectionWidth = 24;
   overviewGridWidth = 24;
 
-  # `repeat` is the phone-hostile feature this dashboard deliberately leans on
-  # instead of fixed per-host panels: a `repeat: "host"` panel is rendered once
-  # per value, each at its declared width, so one definition covers every host
-  # and the grid math above holds for each copy. A panel that repeated *across*
-  # (`repeatDirection: "v"`) would stack full-width copies, which is fine, but
-  # an unrepeated wide panel is not — hence the width bounds are checked on the
-  # declared `gridPos` regardless.
+  # The Hosts panels cover every host with one multi-series stat each (one
+  # value per instance, BOX-347) rather than a `repeat`, so the declared
+  # `gridPos` is the rendered one. Should a panel ever `repeat`, each copy keeps
+  # its declared width, so the bounds below still hold per copy — hence they
+  # are checked on the declared `gridPos` regardless.
   overviewWidePanels = builtins.filter (
     p:
     let
@@ -719,6 +799,38 @@ let
   );
 
   overallDatasourceUid = obsHelper.datasourceUids.victoriaMetrics;
+
+  # ── BOX-347: every variable a query uses is one the dashboard defines ──
+  #
+  # Grafana sends an undefined `$host` to the datasource *unexpanded*, so
+  # `instance=~"$host"` is a regex that matches nothing and the panel reads
+  # "no data" — indistinguishable from a host that stopped reporting. The same
+  # holds for a `repeat` naming a missing variable: the panel just renders once.
+  # So for each of our own dashboards (the prebuilts are vendored, not ours),
+  # every `$var` / `${var}` / `${var:fmt}` in a target `expr`, and every
+  # `repeat`, must name a `templating` variable. Grafana's own `$__…` globals
+  # ($__interval, $__rate_interval, $__range, …) are defined by Grafana itself.
+  featureDashboardFiles = ourDashboardFiles ++ lib.optional (builtins.elem overviewFile dashboardFiles) overviewFile;
+  flattenPanels = panels: builtins.concatMap (p: [ p ] ++ flattenPanels (p.panels or [ ])) panels;
+  varsInExpr =
+    expr:
+    map builtins.head (
+      builtins.filter builtins.isList (builtins.split "\\$\\{?([A-Za-z_][A-Za-z0-9_]*)" expr)
+    );
+  undefinedDashboardVars = builtins.concatMap (
+    f:
+    let
+      d = builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"));
+      panels = flattenPanels (d.panels or [ ]);
+      defined = map (v: v.name) (d.templating.list or [ ]);
+      used =
+        builtins.concatMap (p: builtins.concatMap (t: varsInExpr (t.expr or "")) (p.targets or [ ])) panels
+        ++ builtins.filter (r: builtins.isString r && r != "") (map (p: p.repeat or "") panels);
+    in
+    map (v: "${f}: \$${v}") (
+      builtins.filter (v: !lib.hasPrefix "__" v && !builtins.elem v defined) (lib.unique used)
+    )
+  ) featureDashboardFiles;
 
   overviewText = builtins.toJSON overviewDashboard;
 
@@ -744,6 +856,34 @@ let
     "HotHardware"
   ];
   allAlertNames = builtins.concatMap alertNamesIn committedRuleFiles;
+
+  # ── BOX-346: no unified-alerting panels without unified alerting ─────
+  #
+  # Grafana's `alertlist` panel reads Grafana's *own* alerting APIs
+  # (/api/prometheus/grafana/..., /api/alertmanager/grafana/...), even when it
+  # is pointed at an external Alertmanager. `unified_alerting.enabled = false`
+  # removes those routes, so an alertlist on this host renders an error or an
+  # empty list while alerts are firing. vmalert is the engine (BOX-329) and it
+  # writes `ALERTS` into VictoriaMetrics, which is what an alert panel reads
+  # instead. Every feature dashboard is checked (prebuilts are vendored
+  # upstream bytes, not ours to shape), and row-nested panels are included.
+  unifiedAlertingEnabled = hostCfg.services.grafana.settings.unified_alerting.enabled or true;
+  # `featureDashboardFiles` and `flattenPanels` are the BOX-347 helpers above.
+  alertlistDashboardFiles = builtins.filter (
+    f:
+    builtins.any (p: (p.type or "") == "alertlist") (
+      flattenPanels
+        (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"))).panels or [ ]
+    )
+  ) featureDashboardFiles;
+  overviewFiringNow = builtins.head overviewPanels;
+
+  # BOX-351: the GPU temperature panel, by title. Every hwmon sensor is named
+  # `tempN`, so a `sensor=` filter matches every chip on every host — it read a
+  # calamansi NVMe drive. Only a join to the chip's name narrows it to a GPU.
+  overviewGpuTempExprs = builtins.concatMap (p: map (t: t.expr or "") (p.targets or [ ])) (
+    builtins.filter (p: p.title or "" == "GPU temperature") overviewPanels
+  );
 
   # ── BOX-335: network-device syslog ──────────────────────────────────
   #
@@ -1451,6 +1591,28 @@ let
       message = "hwmon is not on for a host without a GPU. Temperatures are host health, not GPU telemetry, and are needed everywhere.";
     }
 
+    # ── BOX-353: Node Exporter Full's TCP and IRQ panels have data ────
+    {
+      assertion = builtins.all (h: agentHosts ? ${h}) [
+        "calamansi"
+        "lumquat"
+      ];
+      message = "The agent-host set the BOX-353 collector checks iterate over is missing calamansi or lumquat (found: ${toString (builtins.attrNames agentHosts)}), so those checks would pass vacuously.";
+    }
+    {
+      assertion = agentHostsMissing "tcpstat" (n: n.enabledCollectors) == [ ];
+      message = "The tcpstat collector is off on agent host(s) ${toString (agentHostsMissing "tcpstat" (n: n.enabledCollectors))}. Node Exporter Full's TCP Stat panels read node_tcp_connection_states, which only tcpstat emits.";
+    }
+    {
+      assertion = agentHostsMissing "interrupts" (n: n.enabledCollectors) == [ ];
+      message = "The interrupts collector is off on agent host(s) ${toString (agentHostsMissing "interrupts" (n: n.enabledCollectors))}. Node Exporter Full's IRQ Detail panel reads node_interrupts_total, which only interrupts emits.";
+    }
+    {
+      assertion =
+        agentHostsMissing "--no-collector.interrupts.include-zeros" (n: n.extraFlags) == [ ];
+      message = "The interrupts collector keeps zero-valued per-CPU counters on agent host(s) ${toString (agentHostsMissing "--no-collector.interrupts.include-zeros" (n: n.extraFlags))}. That is ~2.8k series per host instead of ~250 (measured on lumquat and calamansi, BOX-353).";
+    }
+
     # ── BOX-334: device credentials never reach the Nix store ────────
     #
     # The rendered `snmp.yml` carries the *variable names*; secretspec expands
@@ -1816,6 +1978,25 @@ let
           ];
       message = "A BOX-331 dashboard has no `ds_prometheus` templating variable, or hardcodes the VictoriaMetrics datasource UID. Either way it breaks when the datasource is renamed, which is precisely what the variable exists to prevent.";
     }
+    # BOX-352: a missing metric must read "No data", never a fabricated 0.
+    {
+      # The walk must actually find queries, or the two checks below pass
+      # vacuously on an empty list.
+      assertion = builtins.any (q: lib.hasInfix "llamacpp:requests_deferred" q.expr) featureDashboardQueries;
+      message = "The BOX-352 dashboard query walk found no llamacpp:requests_deferred expression, so it is not reading the dashboards and the or-vector(0) and kv_cache gates below are vacuous.";
+    }
+    {
+      assertion = orVectorZeroOffenders == [ ];
+      message = "A feature dashboard expression ends in `or vector(0)`, which renders an absent metric as 0 instead of No data (BOX-352). Only `count(<selector> == <n>) or vector(0)` is exempt. Offenders: ${
+        lib.concatMapStringsSep "; " (q: "${q.file}: ${q.expr}") orVectorZeroOffenders
+      }";
+    }
+    {
+      assertion = removedLlamacppMetricQueries == [ ];
+      message = "A feature dashboard queries llamacpp:kv_cache_*, which llama.cpp no longer emits (BOX-352); the panel can only read No data. Offenders: ${
+        lib.concatMapStringsSep "; " (q: "${q.file}: ${q.expr}") removedLlamacppMetricQueries
+      }";
+    }
     # ── BOX-332: textfile checks ─────────────────────────────────────────
 
     # The collection is inert until a feature declares something: calamansi
@@ -2060,24 +2241,20 @@ let
       # The other half of "the links match the dashboards": a link that names a
       # dashboard we do not ship is as broken as a dashboard we do not link to,
       # and it fails the same way — Grafana's not-found page.
+      #
+      # Checked against the uids every file in the provider directory
+      # declares — vendored prebuilts included — rather than a hand-kept list,
+      # because the hand-kept list is how BOX-350 happened: it agreed with the
+      # Overview's guessed `/d/victoriametrics` and both were wrong.
       assertion = lib.all (
-        h:
-        (lib.hasPrefix "/d/" h)
-        && (builtins.elem (builtins.substring 3 1000 h) (detailDashboardUids ++ [
-          "victoriametrics"
-          "vmagent"
-          "vmalert"
-        ]))
+        h: (lib.hasPrefix "/d/" h) && (builtins.elem (builtins.substring 3 1000 h) provisionedDashboardUids)
       ) overviewLinks;
-      message = "The Overview links to a dashboard that is not one of its documented targets (${lib.concatStringsSep ", " overviewLinks}). A dead drill-down link is indistinguishable from a dashboard that was never built.";
+      message = "The Overview links to a uid no provisioned dashboard declares (links: ${lib.concatStringsSep ", " overviewLinks}; provisioned uids: ${lib.concatStringsSep ", " provisionedDashboardUids}). A dead drill-down link is indistinguishable from a dashboard that was never built.";
     }
     {
-      assertion = lib.all (uid: builtins.elem "/d/${uid}" overviewLinks) [
-        "victoriametrics"
-        "vmagent"
-        "vmalert"
-      ];
-      message = "The Overview does not link to the VictoriaMetrics, vmagent and vmalert dashboards. BOX-322's \"monitoring the monitoring\" row is part of v1, and those are the pages that explain a missing series.";
+      # By the uid the vendored JSON declares, not by its file name (BOX-350).
+      assertion = lib.all (uid: builtins.elem "/d/${uid}" overviewLinks) stackDashboardUids;
+      message = "The Overview does not link to the VictoriaMetrics, vmagent and vmalert dashboards by the uids their vendored JSON declares (${lib.concatStringsSep ", " stackDashboardUids}). BOX-322's \"monitoring the monitoring\" row is part of v1, and those are the pages that explain a missing series.";
     }
     {
       # Relative, not absolute: the tailnet hostname changes with the tailnet
@@ -2098,12 +2275,24 @@ let
       message = "The Overview has no `ds_prometheus` templating variable. Every panel must bind through it, exactly as Node Exporter Full does, or the dashboard needs rewriting whenever the datasource UID changes.";
     }
     {
-      assertion = builtins.all (ds: ds == "\${ds_prometheus}" || ds == "alertmanager") overviewDatasources;
-      message = "An Overview panel or target binds to a datasource other than \${ds_prometheus} (metrics) or the fixed `alertmanager` uid (the \"Firing now\" panel). A hardcoded ${overallDatasourceUid} would break on a datasource rename and render empty, which reads as \"no data yet\".";
+      assertion = builtins.all (ds: ds == "\${ds_prometheus}") overviewDatasources;
+      message = "An Overview panel or target binds to a datasource other than \${ds_prometheus}. A hardcoded ${overallDatasourceUid} would break on a datasource rename and render empty, which reads as \"no data yet\".";
     }
     {
       assertion = !lib.hasInfix "\"uid\": \"${overallDatasourceUid}\"" overviewText;
       message = "The Overview hardcodes the VictoriaMetrics datasource uid somewhere. It must go through the ds_prometheus variable.";
+    }
+    # BOX-347: a query variable nobody defined reaches VictoriaMetrics as a
+    # literal `$name` and the panel silently reads "no data".
+    {
+      assertion = undefinedDashboardVars == [ ];
+      message = "A feature dashboard's query or `repeat` uses a variable its `templating` does not define (${lib.concatStringsSep ", " undefinedDashboardVars}). Grafana passes it through unexpanded, so the panel matches nothing and reads \"no data\".";
+    }
+    {
+      # Without this the check above passes vacuously if the gather ever drops
+      # the files it walks.
+      assertion = builtins.length featureDashboardFiles >= 5;
+      message = "Fewer than five feature dashboards (overview, containers, llm, bifrost, storage2) were found in Grafana's provider directory, so the undefined-variable check above is not looking at them.";
     }
 
     # The narrow grid, numerically. This is the closest a Nix eval can get to
@@ -2121,10 +2310,21 @@ let
       message = "The Overview has no panels at all. Every grid assertion above then passes vacuously, which is why this one exists.";
     }
     {
-      # The first panel is the alert list, which is BOX-322's "firing alerts"
-      # first line and the only thing on the page that requires action.
-      assertion = (builtins.head overviewPanels).type == "alertlist";
-      message = "The Overview does not start with the firing-alert list. That is the one line of BOX-322's overview that a human must act on.";
+      # The first panel is the firing-alert list, which is BOX-322's "firing
+      # alerts" first line and the only thing on the page that requires action.
+      # BOX-346: it reads vmalert's `ALERTS` series from VictoriaMetrics, not
+      # Grafana's alerting APIs, which do not exist on this host.
+      assertion =
+        overviewFiringNow.title or "" == "Firing now"
+        && overviewFiringNow.type or "" == "table"
+        && builtins.any (t: lib.hasInfix "ALERTS{" (t.expr or "")) (overviewFiringNow.targets or [ ]);
+      message = "The Overview does not start with the \"Firing now\" table over vmalert's ALERTS series. That is the one line of BOX-322's overview that a human must act on.";
+    }
+    {
+      # BOX-346: an `alertlist` panel needs Grafana's unified alerting, which
+      # is off here because vmalert is the only alert engine (BOX-329).
+      assertion = unifiedAlertingEnabled || alertlistDashboardFiles == [ ];
+      message = "A feature dashboard (${lib.concatStringsSep ", " alertlistDashboardFiles}) uses an `alertlist` panel while Grafana's unified_alerting is disabled. That panel reads Grafana's own alerting APIs, which return 404 here, so it shows an error or an empty list while alerts fire. Read vmalert's ALERTS series from VictoriaMetrics instead.";
     }
 
     # A status panel colours on the same series or threshold its alert fires
@@ -2133,6 +2333,23 @@ let
     {
       assertion = lib.all (n: builtins.elem n allAlertNames) overviewAlertBoundNames;
       message = "A rule the Overview's status panels mirror (${lib.concatStringsSep ", " overviewAlertBoundNames}) is not among the committed alert names. Either a rule was renamed and the dashboard kept the old shape, or the panel was written against something that never existed.";
+    }
+
+    # BOX-351: the GPU temperature panel reads only an amdgpu chip's `edge`
+    # sensor, and a missing reading stays missing rather than becoming a
+    # cool-looking zero. `edge` is pinned because the 80/90 °C steps are edge
+    # thresholds; a discrete GPU's junction sensor runs far hotter by design.
+    {
+      assertion =
+        overviewGpuTempExprs != [ ]
+        && lib.all (
+          e:
+          lib.hasInfix "chip_name=\"amdgpu\"}" e
+          && lib.hasInfix "group_left(chip_name)" e
+          && lib.hasInfix "label=\"edge\"" e
+          && !lib.hasInfix "vector(0)" e
+        ) overviewGpuTempExprs;
+      message = "The Overview's GPU temperature panel does not join node_hwmon_temp_celsius to node_hwmon_chip_names{chip_name=\"amdgpu\"} and the `edge` sensor label (or falls back to vector(0)). Without the chip join it reads the hottest sensor of any kind on any host — BOX-351 found it showing a calamansi NVMe drive.";
     }
 
     # ── BOX-335: the receiver ───────────────────────────────────────
@@ -2267,7 +2484,85 @@ let
       assertion = builtins.elem "vlagent" jobNames && builtins.elem "vmalert-logs" jobNames;
       message = "calamansi's agent does not scrape vlagent and vmalert-logs, so a dead receiver or log-rule evaluator is invisible.";
     }
-  
+
+    # ── BOX-349: the metrics store and its collectors scrape themselves ───
+    #
+    # Nothing scraped VictoriaMetrics or vmagent, so the vendored
+    # *VictoriaMetrics - single-node* and *- vmagent* dashboards and the
+    # Overview's *Metrics store* panel (`up{job="victoriametrics"}`) were empty.
+    {
+      assertion = builtins.any (
+        j:
+        j.job_name == "victoriametrics"
+        && builtins.any (
+          sc: builtins.elem "127.0.0.1:${toString cfg.my.observabilityIngestPort}" sc.targets
+        ) j.static_configs
+      ) scrapeConfigs;
+      message = "calamansi's agent does not scrape VictoriaMetrics' own /metrics under job \"victoriametrics\" on loopback. The Overview's Metrics store panel and the VictoriaMetrics dashboard are empty.";
+    }
+    {
+      # Every agent host, not only the observability host: lumquat's vmagent
+      # is the one whose silence would otherwise go unnoticed. The target must
+      # be the address vmagent actually listens on.
+      assertion =
+        builtins.all
+          (
+            host:
+            let
+              jobs = builtins.filter (
+                j: j.job_name == "vmagent"
+              ) host.services.vmagent.prometheusConfig.scrape_configs;
+            in
+            jobs != [ ]
+            && builtins.any (
+              t: builtins.elem "-httpListenAddr=${t}" host.services.vmagent.extraArgs
+            ) (builtins.head (builtins.head jobs).static_configs).targets
+          )
+          [
+            cfg
+            lumquat
+          ];
+      message = "An agent host does not scrape its own vmagent under job \"vmagent\" at the address in -httpListenAddr. The vmagent dashboard is empty and a stalled collector is invisible.";
+    }
+    {
+      assertion = !(builtins.elem "victoriametrics" lumquatJobNames);
+      message = "lumquat scrapes a \"victoriametrics\" job, but it runs no VictoriaMetrics; the target would be permanently down.";
+    }
+    {
+      # nixpkgs builds the binaries with a bare `version="1.154.1"`, while the
+      # vendored dashboards pick their `job` variable with
+      # `vm_app_version{version=~"victoria-metrics-.*"}` / `"^vmagent.*"` /
+      # `"^vmalert.*"` (the
+      # upstream release builds' format). Without the prefix the variable
+      # resolves to nothing even when the job is scraped.
+      assertion =
+        builtins.all
+          (
+            { job, prefix }:
+            builtins.any (
+              j:
+              builtins.any (
+                r: (r.target_label or "") == "version" && lib.hasPrefix prefix (r.replacement or "")
+              ) (j.metric_relabel_configs or [ ])
+            ) (builtins.filter (j: j.job_name == job) scrapeConfigs)
+          )
+          [
+            {
+              job = "victoriametrics";
+              prefix = "victoria-metrics-";
+            }
+            {
+              job = "vmagent";
+              prefix = "vmagent-";
+            }
+            {
+              job = "vmalert";
+              prefix = "vmalert-";
+            }
+          ];
+      message = "The victoriametrics/vmagent/vmalert jobs do not prefix vm_app_version's `version` label the way the vendored dashboards' `job` variables expect, so those dashboards stay empty.";
+    }
+
     # ── BOX-336: the archive share and the weekly metrics backup ─────────
 
     # The share is NFS from storage2, mounted on demand and released by the job
@@ -2461,8 +2756,14 @@ let
     nodeExporterFullFacts = nodeExporterFullFacts;
     storage2DashboardUid = storage2DashboardJson.uid;
     storage2DashboardTitle = storage2DashboardJson.title;
+    # BOX-346: feature dashboards carrying an `alertlist` panel (must be empty
+    # while unified alerting is off).
     storage2Job = storage2Job;
     storage2ExporterJob = storage2ExporterJob;
+
+    # ── BOX-346 output ──
+    alertlistDashboardFiles = alertlistDashboardFiles;
+    unifiedAlertingEnabled = unifiedAlertingEnabled;
 
     # ── Seam 3 output ──
     localRemoteWrite = cfg.services.vmagent.remoteWrite.url;

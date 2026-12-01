@@ -167,13 +167,24 @@ llama-server's `/metrics` is documented as Prometheus text format with a
 | `llamacpp:requests_deferred` | requests waiting for a free slot | **`LlamaCppBackingUp` rule**, LLM dashboard |
 | `llamacpp:prompt_tokens_seconds` | prompt-eval throughput of the **last** evaluation, tokens/s | LLM dashboard |
 | `llamacpp:predicted_tokens_seconds` | generation throughput of the **last** evaluation, tokens/s | LLM dashboard |
-| `llamacpp:kv_cache_usage_ratio` | 0..1, fraction of the context/KV pool in use | LLM dashboard |
-| `llamacpp:kv_cache_tokens` | tokens currently held in the cache | — |
+| ~~`llamacpp:kv_cache_usage_ratio`~~ | **wrong prediction — not emitted** (see below) | — |
+| ~~`llamacpp:kv_cache_tokens`~~ | **wrong prediction — not emitted** (see below) | — |
 | `llamacpp:n_decode_total` | counter of decode iterations | — |
 | `llamacpp:tokens_predicted_total` | counter of generated tokens | — |
 | `llamacpp:tokens_predicted_seconds_total` | counter of decode time | — |
 | `llamacpp:prompt_tokens_total` | counter of prompt tokens evaluated | — |
 | `llamacpp:prompt_seconds_total` | counter of prompt-eval time | — |
+
+**Observed, 2026-11-30 (BOX-352).** lumquat's build (`llama-server --version`:
+build 10685, commit `17252c769`) emits exactly these 15 series, which is also
+the full `llamacpp:*` set in calamansi's VictoriaMetrics: the nine non-KV rows
+above plus `prompt_tokens_cached_total`, `n_tokens_max` (a high-water mark of
+sequence length, *not* current KV use), `n_busy_slots_per_decode`, and the
+three `spec_decode_num_*_total` speculative-decoding counters. The two KV-cache
+metrics were removed upstream (ggml-org/llama.cpp `ef22b3e4a` records the
+removal in the server README); no flag restores them and the context size is
+not exported, so no usage ratio can be derived. The LLM dashboard therefore has
+no KV-cache panel.
 
 Three properties of that set drive how the config is written, and each is a
 prediction too:
