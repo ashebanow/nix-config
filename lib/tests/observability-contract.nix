@@ -219,6 +219,15 @@ let
     ) hostCfg.services.grafana.provision.datasources.settings.datasources
   );
 
+  # ── BOX-357: no Alertmanager datasource while unified alerting is off ─
+  #
+  # Grafana only ships the Alertmanager datasource plugin with unified
+  # alerting, which is disabled (vmalert evaluates, BOX-320). Provisioning one
+  # anyway gives a datasource whose health check returns 500 plugin.unavailable.
+  provisionedDatasourceTypes = map (
+    d: d.type
+  ) hostCfg.services.grafana.provision.datasources.settings.datasources;
+
   # ── BOX-329: alert rules, gathered and rendered ─────────────────────
   #
   # The gather reads `inputs.self`, so the lumquat side of the acceptance
@@ -1531,6 +1540,14 @@ let
     {
       assertion = logDatasource.uid == "victorialogs";
       message = "The VictoriaLogs datasource does not use the reserved `victorialogs` UID. Every dashboard written between BOX-326 and now points at that literal.";
+    }
+
+    # BOX-357 — a datasource whose plugin Grafana cannot load is a dead entry.
+    {
+      assertion =
+        hostCfg.services.grafana.settings.unified_alerting.enabled
+        || !(builtins.elem "alertmanager" provisionedDatasourceTypes);
+      message = "Grafana provisions an `alertmanager` datasource while `unified_alerting` is disabled. The plugin is unavailable then (health returns 500 plugin.unavailable), and nothing uses it (BOX-357).";
     }
 
     # Seam 4 — the committed lumquat agent.
