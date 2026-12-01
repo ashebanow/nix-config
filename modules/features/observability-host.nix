@@ -246,7 +246,16 @@
         };
       };
 
-      allRules = defaultRules // gatheredRules;
+      # BOX-358: the expected host set, from the same gather as everything else.
+      # A host in the flake with the agent flag on is expected to report; the
+      # `host` label is `my.hostName`, which is what each agent stamps.
+      expectedHostNames = lib.sort (a: b: a < b) (
+        lib.mapAttrsToList (_: host: host.config.my.hostName) agentHosts
+      );
+
+      allRules = defaultRules // gatheredRules // {
+        expected-hosts = obs.expectedHostsRuleset expectedHostNames;
+      };
 
       # One vmalert instance per `type`, each with its own rule farm and
       # datasource: `metrics` rules are MetricsQL against VictoriaMetrics,

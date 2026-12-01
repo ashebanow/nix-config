@@ -121,7 +121,7 @@
       "id": 10,
       "type": "text",
       "title": "Hosts",
-      "description": "lumquat and calamansi: is each one reporting, how loaded is it, how much disk is left. The number each panel colours on is the number its alert fires on (node_exporter `up` for HostDown, 15m load for CPU, the worst real filesystem for DiskFilling).",
+      "description": "Is each host reporting, how loaded is it, how much disk is left. The number each panel colours on is the number its alert fires on (node_exporter `up` for HostDown, 15m load for CPU, the worst real filesystem for DiskFilling).",
       "gridPos": { "h": 3, "w": 24, "x": 0, "y": 8 },
       "options": {
         "mode": "html",
@@ -137,7 +137,7 @@
       "id": 11,
       "type": "stat",
       "title": "Reporting",
-      "description": "How many hosts' node_exporter is up, out of how many are known: `sum(up)` over `count(up)` for job=\"node\", across every host (the Overview covers all of them; there is no host filter). 100% is green; any missing host turns it orange, half or fewer red. The second value is the expected host count, so 50% next to 2 reads as \"1 of 2\" at a glance. HostDown fires on the same `up` once a host has been down for 5 minutes. A host that has never reported has no `up` series and is not counted, so the panel reads NO DATA only when no host has reported at all.",
+      "description": "How many of the expected hosts have node_exporter up. The expected set comes from config (a `observability:expected_host` series per agent host, recorded by vmalert), not from the `up` series that happen to exist, so a host that has never reported counts against the percentage instead of vanishing from it. 100% is green; any missing host turns it orange, half or fewer red. The second value is the expected host count, so 50% next to 2 reads as \"1 of 2\" at a glance. HostDown fires once a host has been down for 5 minutes; HostNotReporting fires for a host with no series at all. NO DATA means the expected set itself is not being recorded.",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 4, "w": 8, "x": 0, "y": 11 },
       "fieldConfig": {
@@ -177,7 +177,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
           "editorMode": "code",
-          "expr": "sum(up{job=\"node\"}) / count(up{job=\"node\"})",
+          "expr": "sum(up{job=\"node\"} and on(host) observability:expected_host) / count(observability:expected_host)",
           "instant": true,
           "legendFormat": "reporting",
           "refId": "A"
@@ -185,7 +185,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
           "editorMode": "code",
-          "expr": "count(up{job=\"node\"})",
+          "expr": "count(observability:expected_host)",
           "instant": true,
           "legendFormat": "hosts",
           "refId": "B"

@@ -205,6 +205,52 @@ rec {
       )
     );
 
+  # ── Expected hosts (BOX-358) ──────────────────────────────────────────
+  #
+  # `up{job="node"}` only exists for a host that has pushed at least once, so
+  # "how many hosts report" cannot be computed from `up` alone: a host that was
+  # never scraped (or whose agent died long enough for its series to go stale)
+  # is in neither the numerator nor the denominator. HostDown cannot see it
+  # either, since it looks for `up == 0`. The expected set therefore comes from
+  # config: one recording rule per agent host, `vector(1)` labelled with the
+  # same `host` the agent stamps on everything it pushes, and an alert on the
+  # difference. `hostNames` is `my.hostName` of every agent host.
+  expectedHostMetric = "observability:expected_host";
+
+  expectedHostsRuleset = hostNames: {
+    type = "metrics";
+    files = [
+      (builtins.toFile "observability-expected-hosts.rules.yaml" (
+        builtins.toJSON {
+          groups = [
+            {
+              name = "expected-hosts";
+              interval = "1m";
+              rules =
+                map (host: {
+                  record = expectedHostMetric;
+                  expr = "vector(1)";
+                  labels = { inherit host; };
+                }) hostNames
+                ++ [
+                  {
+                    alert = "HostNotReporting";
+                    expr = ''${expectedHostMetric} unless on(host) up{job="node"}'';
+                    "for" = "5m";
+                    labels.severity = "critical";
+                    annotations = {
+                      summary = "{{ $labels.host }} has no metrics at all";
+                      description = "The host is in the config but no node_exporter series for it exists: its agent never started shipping, or has been silent long enough for the series to expire. HostDown cannot fire without a series.";
+                    };
+                  }
+                ];
+            }
+          ];
+        }
+      ))
+    ];
+  };
+
   # The rulesets that belong to one vmalert instance. `type` is `metrics` or
   # `logs`, and it selects which datasource the files are evaluated against.
   rulesetsOfType = type: rulesets: lib.filterAttrs (_: ruleset: ruleset.type == type) rulesets;

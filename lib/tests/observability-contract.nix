@@ -274,6 +274,7 @@ let
         })
       ];
     };
+    expected-hosts = obsHelper.expectedHostsRuleset expectedHostNames;
   };
 
   committedRuleEntries = obsHelper.mkRuleFiles (
@@ -899,6 +900,21 @@ let
     )
   ) featureDashboardFiles;
   overviewFiringNow = builtins.head overviewPanels;
+
+  # BOX-358: the expected-host set, from the same gather the rules use, and the
+  # two Overview panels that must not spell it out.
+  expectedHostNames = lib.sort (a: b: a < b) (
+    lib.mapAttrsToList (_: host: host.config.my.hostName) (
+      lib.filterAttrs (_: host: host.config.my.observabilityAgent or false) flake.nixosConfigurations
+    )
+  );
+  expectedHostsPanelDescriptions = map (p: p.description or "") (
+    builtins.filter (p: p.id == 10 || p.id == 11) overviewPanels
+  );
+  reportingExprs = builtins.concatMap (p: map (t: t.expr or "") (p.targets or [ ])) (
+    builtins.filter (p: p.title or "" == "Reporting") overviewPanels
+  );
+  expectedHostsRulesText = builtins.readFile (builtins.head (obsHelper.expectedHostsRuleset expectedHostNames).files);
 
   # BOX-351: the GPU temperature panel, by title. Every hwmon sensor is named
   # `tempN`, so a `sensor=` filter matches every chip on every host — it read a
@@ -1688,6 +1704,7 @@ let
       # off (`genericOnlyRuleFiles`), not against the committed farm.
       assertion =
         genericOnlyRuleFiles == [
+          "expected-hosts.0.yaml"
           "generic.0.yaml"
           "generic.1.yaml"
         ];
@@ -1744,6 +1761,7 @@ let
         committedRuleFiles == [
           "calamansi-archive.0.yaml"
           "calamansi-storage2.0.yaml"
+          "expected-hosts.0.yaml"
           "generic.0.yaml"
           "generic.1.yaml"
           "lumquat-bifrost.0.yaml"
@@ -2372,6 +2390,33 @@ let
     {
       assertion = lib.all (n: builtins.elem n allAlertNames) overviewAlertBoundNames;
       message = "A rule the Overview's status panels mirror (${lib.concatStringsSep ", " overviewAlertBoundNames}) is not among the committed alert names. Either a rule was renamed and the dashboard kept the old shape, or the panel was written against something that never existed.";
+    }
+
+    # BOX-358: the set of hosts the Overview reports on comes from config, not
+    # from the text of a panel and not from whichever `up` series happen to
+    # exist. A host that never pushed has no `up` series, so a ratio over
+    # `count(up)` reads 100% with the host missing.
+    {
+      assertion = lib.all (
+        text: !(lib.any (h: lib.hasInfix h text) expectedHostNames)
+      ) expectedHostsPanelDescriptions;
+      message = "The Overview's Hosts text panel or Reporting stat names a host (${lib.concatStringsSep ", " expectedHostNames}) in its description. The host list is config; a description that spells it out goes stale the day a host is added.";
+    }
+    {
+      assertion =
+        reportingExprs != [ ] && lib.all (e: lib.hasInfix obsHelper.expectedHostMetric e) reportingExprs;
+      message = "A Reporting target does not read `${obsHelper.expectedHostMetric}`. Without the config-derived expected set, a host that has never been scraped is in neither the numerator nor the denominator and the panel reads 100%.";
+    }
+    {
+      assertion =
+        expectedHostNames != [ ]
+        && lib.all (
+          h: lib.hasInfix ''"record":"${obsHelper.expectedHostMetric}"'' expectedHostsRulesText
+          && lib.hasInfix ''"host":"${h}"'' expectedHostsRulesText
+        ) expectedHostNames
+        && lib.hasInfix "HostNotReporting" expectedHostsRulesText
+        && lib.hasInfix "unless on(host) up{job=\\\"node\\\"}" expectedHostsRulesText;
+      message = "The expected-hosts ruleset does not declare one `${obsHelper.expectedHostMetric}` series per agent host plus a HostNotReporting alert comparing it to `up{job=\"node\"}`. HostDown cannot see a host with no series.";
     }
 
     # BOX-351: the GPU temperature panel reads only an amdgpu chip's `edge`
