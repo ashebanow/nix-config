@@ -720,6 +720,19 @@ let
     q: lib.hasInfix "llamacpp:kv_cache_" q.expr
   ) featureDashboardQueries;
 
+  # BOX-356: a restart is counted per (instance, name), never per container id.
+  # A quadlet restart often recreates the container under a new id, so
+  # `changes(podman_container_started_seconds[w])` sees the new id's series start
+  # at its first value and counts nothing. The counted shape reduces to the
+  # newest start per name first, then takes changes() over a subquery.
+  barePerIdRestartQueries = builtins.filter (
+    q: lib.hasInfix "changes(podman_container_started_seconds" q.expr
+  ) featureDashboardQueries;
+  restartQueries = builtins.filter (
+    q: lib.hasInfix "podman_container_started_seconds" q.expr && lib.hasInfix "changes(" q.expr
+  ) featureDashboardQueries;
+  perNameRestartShape = "changes(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[";
+
   # Every uid Grafana will actually provision: one per file in the provider
   # directory, prebuilts included. The vendored VictoriaMetrics dashboards
   # keep their *upstream* uids (wNf0q_kZk etc.), not their file names, so a
@@ -1929,8 +1942,8 @@ let
     }
     {
       assertion =
-        lib.hasInfix "changes(podman_container_started_seconds" llmRulesText
-        && lib.hasInfix "[15m]" llmRulesText;
+        lib.hasInfix "changes(max by (instance, name) (podman_container_started_seconds" llmRulesText
+        && lib.hasInfix "[15m:1m]" llmRulesText;
       message = "ContainerCrashLooping no longer counts restarts from podman_container_started_seconds over 15m. The exporter has no restart counter, so that changes() is the only exact restart count available; BOX-320's threshold is '>3 in 15 min'.";
     }
     {
@@ -1990,6 +2003,15 @@ let
       message = "A feature dashboard expression ends in `or vector(0)`, which renders an absent metric as 0 instead of No data (BOX-352). Only `count(<selector> == <n>) or vector(0)` is exempt. Offenders: ${
         lib.concatMapStringsSep "; " (q: "${q.file}: ${q.expr}") orVectorZeroOffenders
       }";
+    }
+    {
+      assertion =
+        barePerIdRestartQueries == [ ]
+        && !lib.hasInfix "changes(podman_container_started_seconds" llmRulesText
+        && restartQueries != [ ]
+        && builtins.all (q: lib.hasInfix perNameRestartShape q.expr) restartQueries
+        && lib.hasInfix perNameRestartShape llmRulesText;
+      message = "A restart count (dashboard query or ContainerCrashLooping) uses bare `changes(podman_container_started_seconds[...])`, which is per container id and misses a restart that recreates the container under a new id (BOX-356). Use `changes(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[<window>:1m])`. Offending dashboard queries: ${builtins.toJSON barePerIdRestartQueries}";
     }
     {
       assertion = removedLlamacppMetricQueries == [ ];

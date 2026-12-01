@@ -39,9 +39,13 @@
 # scrape lands). This is the whole reason the rule is written the way it is;
 # a `state != 2` rule would be a different and much weaker alert.
 #
-# `[15m]` with the 30 s llm scrape interval is 30 samples: enough that one
-# missed scrape cannot manufacture a restart, and few enough that the count is
-# not rounded down.
+# `[15m:1m]` is a subquery: the newest start per (instance, name) sampled each
+# minute over 15 minutes. It is per name, not per container id, because a quadlet
+# restart often recreates the container under a new id (BOX-356); a bare
+# `changes(started_seconds[15m])` is per id and never sees that restart. The max
+# hides a briefly coexisting old id (its start is older), and a first-ever start
+# is not a change. A crash loop faster than the 1 m step undercounts, which the
+# >3-in-15m threshold tolerates.
 #
 # ## Why llama.cpp has a rule at all when it has no queue metric in v1
 #
@@ -86,7 +90,7 @@ groups:
       - alert: ContainerCrashLooping
         expr: |
           max by (instance, name) (
-            changes(podman_container_started_seconds{job="podman"}[15m])
+            changes(max by (instance, name) (podman_container_started_seconds{job="podman"})[15m:1m])
           ) > 3
         labels:
           severity: warning
