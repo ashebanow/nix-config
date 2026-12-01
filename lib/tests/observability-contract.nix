@@ -468,6 +468,28 @@ let
   ) podmanDashboardQueries;
   podmanExporterEnhancesMetrics = lib.hasInfix "--collector.enhance-metrics" podmanExporterScript;
 
+  # ── BOX-354: the Containers table joins on one key ──────────────────
+  #
+  # The table builds one row per container from several instant queries and a
+  # `merge` transform. Merge joins rows on *every* field the frames share, so a
+  # frame carrying an extra label (`id`, `pod_id`, `image`, vmagent's `host`)
+  # that another frame lacks or aggregates away splits a container across rows
+  # and leaves cells blank. The invariant: every target reduces to exactly the
+  # join key, `max by (instance, name)`, and a field filter keeps only that key
+  # and the values, so no frame can bring a stray label into the join.
+  containersTable =
+    let
+      body = builtins.fromJSON (builtins.readFile lumquatDashboards.containers.path);
+    in
+    builtins.head (builtins.filter (p: p.title or "" == "Containers" && p.type == "table") body.panels);
+  containersTableJoinedTargets = builtins.filter (
+    t: builtins.match "max by \\(instance, name\\) \\(.*\\)" t.expr != null
+  ) containersTable.targets;
+  containersTableTransformIds = map (t: t.id) containersTable.transformations;
+  containersTableFieldFilter = builtins.head (
+    builtins.filter (t: t.id == "filterFieldsByName") containersTable.transformations ++ [ { } ]
+  );
+
   # The rule file text, read from the committed YAML — not through vmalert's
   # rendered farm, because this eval must not depend on a build. Alert names are
   # extracted from the same `- alert: <name>` shape the generic rules use.
@@ -1849,6 +1871,20 @@ let
     {
       assertion = podmanNameQueries == [ ] || podmanExporterEnhancesMetrics;
       message = "These dashboard queries group, filter or list by `name` on a podman_container_* series, but the exporter only puts `name` on podman_container_info (no --collector.enhance-metrics in the launcher), so every container collapses into one series per host: ${builtins.toJSON podmanNameQueries}";
+    }
+    # BOX-354: the Containers table's targets all share one join key.
+    {
+      assertion = containersTableJoinedTargets == containersTable.targets;
+      message = "A Containers-table target is not `max by (instance, name) (…)`. The table's merge joins on every shared label, so a target that keeps `id`, `pod_id`, `host` or the enhance-metrics labels splits each container across rows and blanks its cells.";
+    }
+    {
+      assertion =
+        lib.take 2 containersTableTransformIds == [
+          "filterFieldsByName"
+          "merge"
+        ]
+        && (containersTableFieldFilter.options.include.pattern or "") == "^(instance|name|Value( #[A-Z])?)$";
+      message = "The Containers table does not filter its frames to `instance`, `name` and the values before merging. Without it the merge also keys on Time and anything else a frame carries, and the hidden-column list has to enumerate every suffixed duplicate by hand.";
     }
     {
       assertion = builtins.length podmanJobs == 1;
