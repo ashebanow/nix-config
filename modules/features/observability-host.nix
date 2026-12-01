@@ -355,6 +355,7 @@
             { targets = [ "127.0.0.1:${toString config.my.observabilityVmalertPort}" ]; }
           ];
           relabel_configs = [ (obs.rewriteInstanceTo "vmalert") ];
+          metric_relabel_configs = [ (obs.prefixVmAppVersion "vmalert-") ];
         }
         {
           job_name = "alertmanager";
@@ -363,11 +364,28 @@
           ];
           relabel_configs = [ (obs.rewriteInstanceTo "alertmanager") ];
         }
+        # VictoriaMetrics itself (BOX-349). It runs with an empty
+        # `prometheusConfig` and scrapes nothing, so without this job the
+        # store's own health was unrecorded: the VictoriaMetrics dashboard and
+        # the Overview's *Metrics store* panel (`up{job="victoriametrics"}`)
+        # were empty.
+        #
+        # Every VictoriaMetrics-family job here gets `obs.prefixVmAppVersion`
+        # so the vendored dashboards' `job` variables resolve (see its comment).
+        {
+          job_name = "victoriametrics";
+          static_configs = [
+            { targets = [ "127.0.0.1:${toString config.my.observabilityIngestPort}" ]; }
+          ];
+          relabel_configs = [ (obs.rewriteInstanceTo "victoriametrics") ];
+          metric_relabel_configs = [ (obs.prefixVmAppVersion "victoria-metrics-") ];
+        }
       ]
       ++ lib.optional (logRules != { }) {
         job_name = "vmalert-logs";
         static_configs = [ { targets = [ "127.0.0.1:${toString vmalertLogsPort}" ]; } ];
         relabel_configs = [ (obs.rewriteInstanceTo "vmalert-logs") ];
+        metric_relabel_configs = [ (obs.prefixVmAppVersion "vmalert-") ];
       };
 
       # The rendered Alertmanager config, as the file nixpkgs' module needs.
@@ -580,23 +598,38 @@
           # Grafana's defaults — login is the identity, and a name/email header
           # would be a second source of truth for the same user.
           #
-          # There is no admin password anywhere: no `security.admin_password`
-          # option is set and no secret exists for one, because the first
-          # identity through Serve is the admin. That is the whole point of
-          # this arrangement — nothing to store, rotate or leak.
+          # There is no admin password anywhere and no secret exists for one:
+          # admin rights come from `settings.users` below — nothing to store,
+          # rotate or leak.
           settings."auth.proxy" = {
             enabled = true;
             header_name = "Tailscale-User-Login";
             header_property = "username";
+            # A first-time tailnet login gets an account; its role comes from
+            # `settings.users` below. Serve passes only the login, never a role.
             auto_sign_up = true;
-            # The user's own tailnet login becomes the Grafana admin, so the
-            # single operator gets full control and nobody else gets an account
-            # beyond what they sign up with.
             sync_ttl = 60;
             whitelist = "";
             headers = "Email:Tailscale-User-Login Name:Tailscale-User-Login";
           };
           settings."auth.anonymous".enabled = false;
+
+          # The role an auto-signed-up user gets (BOX-345). Grafana's default is
+          # Viewer, and with no built-in admin (below) a Viewer cannot be
+          # promoted by anyone, so the default left this host with no admin at
+          # all. Admin is safe here because the only way in is Serve, which
+          # admits only the tailnet.
+          #
+          # `allow_sign_up = false` keeps that rule scoped to auth-proxy sign-up:
+          # it keeps Grafana's own self-service sign-up form off (the nixpkgs
+          # default, pinned here), so there is no second route to an
+          # auto-assigned Admin account.
+          #
+          # This applies only to accounts created *after* it is deployed. An
+          # account that already exists keeps its role; promoting one is the
+          # one-shot in docs/runbooks/grafana-admin-role.md.
+          settings.users.auto_assign_org_role = "Admin";
+          settings.users.allow_sign_up = false;
 
           # No admin password exists on this host. Two settings, both needed:
           #
@@ -628,8 +661,8 @@
           #     stored as plaintext in the Nix store!" on every build, about a
           #     password that does not exist.
           #
-          # The first identity through Serve becomes Grafana's admin, which is
-          # the operator. There is deliberately no option to set a real
+          # Admin rights come from `settings.users` above, not from a built-in
+          # account. There is deliberately no option to set a real
           # password, and no secret to store, rotate or leak.
           settings.security.disable_initial_admin_creation = true;
           settings.security.admin_password = "$__env{GRAFANA_ADMIN_PASSWORD_UNSET}";
@@ -657,11 +690,14 @@
           # (BOX-329), and two alert engines evaluating different rule sets is
           # how an alert gets missed.
           #
-          # `unified_alerting.enabled = false` does **not** remove the
-          # Alerting page, and that is wanted here: the Overview's "Firing now"
-          # panel reads vmalert's state through Grafana's Alertmanager
-          # datasource, and that panel is the first thing a reader sees. The
-          # flag keeps Grafana from *evaluating* rules of its own.
+          # `unified_alerting.enabled = false` also removes the APIs that
+          # Grafana's `alertlist` panel reads (/api/prometheus/grafana/...,
+          # /api/alertmanager/grafana/...): they return 404, whatever
+          # datasource the panel names. So no dashboard here may use an
+          # `alertlist` panel (the contract test enforces it, BOX-346). The
+          # Overview's "Firing now" panel is a table over the `ALERTS` series
+          # vmalert writes into VictoriaMetrics instead, which needs nothing
+          # from Grafana's alerting stack.
           settings.unified_alerting.enabled = false;
           settings.alerting.enabled = false;
 

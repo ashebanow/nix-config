@@ -68,7 +68,7 @@
       "id": 10,
       "type": "table",
       "title": "Containers",
-      "description": "One row per container, joined from the exporter's state/health/started/exit/metrics series on (instance, name). State and health are the exporter's integer encodings; the value mappings below turn them into words.",
+      "description": "One row per container, joined from the exporter's state/health/started/exit/metrics series on (instance, name). `name` is on every series only because the exporter runs with --collector.enhance-metrics (BOX-348). State and health are the exporter's integer encodings; the value mappings below turn them into words.",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 9, "w": 24, "x": 0, "y": 4 },
       "fieldConfig": {
@@ -96,7 +96,7 @@
       ],
       "transformations": [
         { "id": "merge", "options": {} },
-        { "id": "organize", "options": { "excludeByName": { "Time": true, "Time 1": true, "Time 2": true, "Time 3": true, "Time 4": true, "Time 5": true, "Time 6": true, "Time 7": true, "Time 8": true, "id": true, "id 1": true, "id 2": true, "id 3": true, "id 4": true, "id 5": true, "id 6": true, "id 7": true, "pod_id": true, "pod_id 1": true, "pod_id 2": true, "pod_id 3": true, "pod_id 4": true, "pod_id 5": true, "pod_id 6": true, "pod_id 7": true, "pod_name": true, "pod_name 1": true, "pod_name 2": true, "pod_name 3": true, "pod_name 4": true, "pod_name 5": true, "pod_name 6": true, "pod_name 7": true, "job": true, "job 1": true, "job 2": true, "job 3": true, "job 4": true, "job 5": true, "job 6": true, "job 7": true, "__name__": true, "__name__ 1": true, "__name__ 2": true, "__name__ 3": true, "__name__ 4": true, "__name__ 5": true, "__name__ 6": true, "__name__ 7": true, "Value": true, "Value #A": false, "Value #B": false, "Value #C": false, "Value #D": false, "Value #E": false, "Value #F": false, "Value #G": false, "Value #H": false }, "renameByName": { "instance": "Host", "name": "Container", "Value #A": "State", "Value #B": "Health", "Value #C": "Up since", "Value #D": "Exit code", "Value #E": "Restarts (1h)", "Value #F": "Memory", "Value #G": "Memory limit", "Value #H": "CPU" }, "indexByName": { "Container": 0, "Host": 1, "State": 2, "Health": 3, "Restarts (1h)": 4, "Up since": 5, "Memory": 6, "Memory limit": 7, "CPU": 8, "Exit code": 9 } } }
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Time 1": true, "Time 2": true, "Time 3": true, "Time 4": true, "Time 5": true, "Time 6": true, "Time 7": true, "Time 8": true, "id": true, "id 1": true, "id 2": true, "id 3": true, "id 4": true, "id 5": true, "id 6": true, "id 7": true, "pod_id": true, "pod_id 1": true, "pod_id 2": true, "pod_id 3": true, "pod_id 4": true, "pod_id 5": true, "pod_id 6": true, "pod_id 7": true, "pod_name": true, "pod_name 1": true, "pod_name 2": true, "pod_name 3": true, "pod_name 4": true, "pod_name 5": true, "pod_name 6": true, "pod_name 7": true, "image": true, "image_id": true, "ports": true, "image 1": true, "image 2": true, "image 3": true, "image 4": true, "image 5": true, "image 6": true, "image 7": true, "image_id 1": true, "image_id 2": true, "image_id 3": true, "image_id 4": true, "image_id 5": true, "image_id 6": true, "image_id 7": true, "ports 1": true, "ports 2": true, "ports 3": true, "ports 4": true, "ports 5": true, "ports 6": true, "ports 7": true, "job": true, "job 1": true, "job 2": true, "job 3": true, "job 4": true, "job 5": true, "job 6": true, "job 7": true, "__name__": true, "__name__ 1": true, "__name__ 2": true, "__name__ 3": true, "__name__ 4": true, "__name__ 5": true, "__name__ 6": true, "__name__ 7": true, "Value": true, "Value #A": false, "Value #B": false, "Value #C": false, "Value #D": false, "Value #E": false, "Value #F": false, "Value #G": false, "Value #H": false }, "renameByName": { "instance": "Host", "name": "Container", "Value #A": "State", "Value #B": "Health", "Value #C": "Up since", "Value #D": "Exit code", "Value #E": "Restarts (1h)", "Value #F": "Memory", "Value #G": "Memory limit", "Value #H": "CPU" }, "indexByName": { "Container": 0, "Host": 1, "State": 2, "Health": 3, "Restarts (1h)": 4, "Up since": 5, "Memory": 6, "Memory limit": 7, "CPU": 8, "Exit code": 9 } } }
       ]
     },
     {
@@ -193,10 +193,10 @@
         "type": "query",
         "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
         "query": {
-          "query": "label_values(podman_container_state{job=\"podman\", instance=~\"$instance\"}, name)",
+          "query": "label_values(podman_container_info{job=\"podman\", instance=~\"$instance\"}, name)",
           "refId": "StandardVariableQuery"
         },
-        "definition": "label_values(podman_container_state{job=\"podman\", instance=~\"$instance\"}, name)",
+        "definition": "label_values(podman_container_info{job=\"podman\", instance=~\"$instance\"}, name)",
         "current": {},
         "hide": 0,
         "includeAll": true,
