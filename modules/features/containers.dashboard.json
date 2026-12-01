@@ -95,9 +95,9 @@
         { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (rate(podman_container_cpu_seconds_total{job=\"podman\"}[5m]))", "format": "table", "instant": true, "legendFormat": "", "refId": "H" }
       ],
       "transformations": [
-        { "id": "filterFieldsByName", "options": { "include": { "pattern": "^(instance|name|Value #[A-Z])$" } } },
+        { "id": "filterFieldsByName", "options": { "include": { "pattern": "^(instance|name|Value( #[A-Z])?)$" } } },
         { "id": "merge", "options": {} },
-        { "id": "organize", "options": { "excludeByName": {}, "renameByName": { "name": "Container", "instance": "Host", "Value #A": "State", "Value #B": "Health", "Value #C": "Up since", "Value #D": "Exit code", "Value #E": "Restarts (1h)", "Value #F": "Memory", "Value #G": "Memory limit", "Value #H": "CPU" }, "indexByName": { "name": 0, "instance": 1, "Value #A": 2, "Value #B": 3, "Value #E": 4, "Value #C": 5, "Value #F": 6, "Value #G": 7, "Value #H": 8, "Value #D": 9 } } }
+        { "id": "organize", "options": { "renameByName": { "name": "Container", "instance": "Host", "Value #A": "State", "Value #B": "Health", "Value #C": "Up since", "Value #D": "Exit code", "Value #E": "Restarts (1h)", "Value #F": "Memory", "Value #G": "Memory limit", "Value #H": "CPU" }, "indexByName": { "name": 0, "instance": 1, "Value #A": 2, "Value #B": 3, "Value #E": 4, "Value #C": 5, "Value #F": 6, "Value #G": 7, "Value #H": 8, "Value #D": 9 } } }
       ]
     },
     {

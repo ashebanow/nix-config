@@ -1721,7 +1721,7 @@ let
           "filterFieldsByName"
           "merge"
         ]
-        && (containersTableFieldFilter.options.include.pattern or "") == "^(instance|name|Value #[A-Z])$";
+        && (containersTableFieldFilter.options.include.pattern or "") == "^(instance|name|Value( #[A-Z])?)$";
       message = "The Containers table does not filter its frames to `instance`, `name` and the values before merging. Without it the merge also keys on Time and anything else a frame carries, and the hidden-column list has to enumerate every suffixed duplicate by hand.";
     }
     {
