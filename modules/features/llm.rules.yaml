@@ -43,9 +43,11 @@
 # minute over 15 minutes. It is per name, not per container id, because a quadlet
 # restart often recreates the container under a new id (BOX-356); a bare
 # `changes(started_seconds[15m])` is per id and never sees that restart. The max
-# hides a briefly coexisting old id (its start is older), and a first-ever start
-# is not a change. A crash loop faster than the 1 m step undercounts, which the
-# >3-in-15m threshold tolerates.
+# hides a briefly coexisting old id (its start is older). `changes_prometheus`,
+# not MetricsQL's `changes`: the latter counts a series' first sample as a change
+# when nothing precedes the window, so a new container (or every container after
+# a label change) would read as restarted. A crash loop faster than the 1 m step
+# undercounts, which the >3-in-15m threshold tolerates.
 #
 # ## Why llama.cpp has a rule at all when it has no queue metric in v1
 #
@@ -90,7 +92,7 @@ groups:
       - alert: ContainerCrashLooping
         expr: |
           max by (instance, name) (
-            changes(max by (instance, name) (podman_container_started_seconds{job="podman"})[15m:1m])
+            changes_prometheus(max by (instance, name) (podman_container_started_seconds{job="podman"})[15m:1m])
           ) > 3
         labels:
           severity: warning
