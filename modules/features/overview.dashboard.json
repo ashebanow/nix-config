@@ -394,7 +394,7 @@
       "id": 23,
       "type": "stat",
       "title": "Restarts (15m)",
-      "description": "The exporter has no restart counter, so changes() over the newest podman_container_started_seconds per (instance, name) is the restart count (per name, not per id, so a recreated container still counts, BOX-356). The window is ContainerCrashLooping's 15 minutes, and the red step is that rule's threshold (>3), so this panel and the alert turn red together.",
+      "description": "The exporter has no restart counter, so changes_prometheus() over the newest podman_container_started_seconds per (instance, name) is the restart count (per name, not per id, so a recreated container still counts, BOX-356). The window is ContainerCrashLooping's 15 minutes, and the red step is that rule's threshold (>3), so this panel and the alert turn red together.",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 4, "w": 8, "x": 16, "y": 18 },
       "fieldConfig": {
@@ -426,7 +426,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
           "editorMode": "code",
-          "expr": "sum(max by (instance, name) (changes(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[15m:1m])))",
+          "expr": "sum(max by (instance, name) (changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[15m:1m])))",
           "instant": true,
           "legendFormat": "restarts",
           "refId": "A"
