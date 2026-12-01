@@ -779,29 +779,6 @@
                 url = "http://127.0.0.1:${toString config.my.observabilityLogsPort}";
                 jsonData = { };
               }
-              {
-                # The Alertmanager here is Grafana's *silencing* path, not its
-                # datasource for alert rules: `unified_alerting` is off and
-                # vmalert owns evaluation (BOX-320). Grafana's Alertmanager
-                # datasource also renders a read-only view of what is firing,
-                # which is the only place Alertmanager's state is visible — its
-                # own UI is deliberately unpublished.
-                #
-                # Loopback, like the metrics datasource: both processes are on
-                # this host.
-                name = "Alertmanager";
-                uid = obs.datasourceUids.alertmanager;
-                type = "alertmanager";
-                access = "proxy";
-                url = "http://127.0.0.1:${toString config.my.observabilityAlertmanagerPort}";
-                jsonData = {
-                  # Without this Grafana infers receivers and templates by
-                  # probing endpoints the proxy cannot see, and the datasource
-                  # shows an error instead of the alert list.
-                  handleGrafanaManagedAlerts = false;
-                  implementation = "prometheus";
-                };
-              }
             ];
           };
 
