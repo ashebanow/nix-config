@@ -136,6 +136,19 @@ let
   lumquatNodeExporterTarget = "127.0.0.1:${toString lumquat.services.prometheus.exporters.node.port}";
   lumquatCollectors = lumquat.services.prometheus.exporters.node.enabledCollectors;
 
+  # BOX-353: every committed agent host, found by its flag rather than listed,
+  # so a host added later is covered without editing this file.
+  agentHosts = lib.filterAttrs (
+    _: h: h.config.my.observabilityAgent or false
+  ) flake.nixosConfigurations;
+  agentHostsMissing =
+    collectorOrFlag: pick:
+    builtins.attrNames (
+      lib.filterAttrs (
+        _: h: !builtins.elem collectorOrFlag (pick h.config.services.prometheus.exporters.node)
+      ) agentHosts
+    );
+
   # The remote-write URL a host that is not the observability host must *not*
   # have: its own loopback. Computed rather than written out so the assertion
   # does not go stale if the default port changes.
@@ -1554,6 +1567,28 @@ let
     {
       assertion = builtins.elem "hwmon" cfg.services.prometheus.exporters.node.enabledCollectors;
       message = "hwmon is not on for a host without a GPU. Temperatures are host health, not GPU telemetry, and are needed everywhere.";
+    }
+
+    # ── BOX-353: Node Exporter Full's TCP and IRQ panels have data ────
+    {
+      assertion = builtins.all (h: agentHosts ? ${h}) [
+        "calamansi"
+        "lumquat"
+      ];
+      message = "The agent-host set the BOX-353 collector checks iterate over is missing calamansi or lumquat (found: ${toString (builtins.attrNames agentHosts)}), so those checks would pass vacuously.";
+    }
+    {
+      assertion = agentHostsMissing "tcpstat" (n: n.enabledCollectors) == [ ];
+      message = "The tcpstat collector is off on agent host(s) ${toString (agentHostsMissing "tcpstat" (n: n.enabledCollectors))}. Node Exporter Full's TCP Stat panels read node_tcp_connection_states, which only tcpstat emits.";
+    }
+    {
+      assertion = agentHostsMissing "interrupts" (n: n.enabledCollectors) == [ ];
+      message = "The interrupts collector is off on agent host(s) ${toString (agentHostsMissing "interrupts" (n: n.enabledCollectors))}. Node Exporter Full's IRQ Detail panel reads node_interrupts_total, which only interrupts emits.";
+    }
+    {
+      assertion =
+        agentHostsMissing "--no-collector.interrupts.include-zeros" (n: n.extraFlags) == [ ];
+      message = "The interrupts collector keeps zero-valued per-CPU counters on agent host(s) ${toString (agentHostsMissing "--no-collector.interrupts.include-zeros" (n: n.extraFlags))}. That is ~2.8k series per host instead of ~250 (measured on lumquat and calamansi, BOX-353).";
     }
 
     # ── BOX-334: device credentials never reach the Nix store ────────

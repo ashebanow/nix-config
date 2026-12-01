@@ -254,12 +254,24 @@ _: {
         # upside. `openFirewall` stays off for the same reason.
         #
         # Collectors: the defaults are the right baseline (cpu, meminfo,
-        # filesystem, netdev, loadavg, ...). Added here are the three that
+        # filesystem, netdev, loadavg, ...). Added here are the ones that
         # matter for a headless server and are not on by default —
-        #   systemd   unit states, so a failed unit is visible as a metric
-        #   processes per-unit counts rather than none
-        #   hwmon     temperatures and fans, which is how "hot hardware"
-        #             becomes alertable
+        #   systemd    unit states, so a failed unit is visible as a metric
+        #   processes  per-unit counts rather than none
+        #   hwmon      temperatures and fans, which is how "hot hardware"
+        #              becomes alertable
+        #   tcpstat    node_tcp_connection_states, for Node Exporter Full's
+        #              TCP Stat panels. A handful of series (one per state
+        #              that has connections). BOX-353.
+        #   interrupts node_interrupts_total, for its IRQ Detail panel. It is
+        #              per-CPU per-IRQ: measured 2722 cells on lumquat (87
+        #              IRQs x 32 CPUs) and 2800 on calamansi (142 x 20), of
+        #              which only ~250 are non-zero, because MSI vectors are
+        #              pinned to one CPU. `--no-collector.interrupts.include-zeros`
+        #              below drops the zero cells, so it costs ~250 series a
+        #              host, not ~2.8k. A cell appears the first time its count
+        #              leaves zero; the panel sums `without (cpu)`, so that is
+        #              invisible there. BOX-353.
         # `drm` is per-host rather than universal: `my.observabilityGpuMetrics`
         # (lib/my-options-module.nix) is set by a host that has a GPU whose
         # telemetry node_exporter reads. Enabling it everywhere is meaningless
@@ -271,6 +283,8 @@ _: {
             "systemd"
             "processes"
             "hwmon"
+            "tcpstat"
+            "interrupts"
           ]
           ++ lib.optional config.my.observabilityGpuMetrics "drm";
           # textfile: the directory BOX-332's checks write `<name>.prom` into.
@@ -280,6 +294,8 @@ _: {
           # checks' target cannot drift apart.
           extraFlags = [
             "--collector.textfile.directory=${obs.textfileDirectory}"
+            # See `interrupts` above: ~250 series a host instead of ~2.8k.
+            "--no-collector.interrupts.include-zeros"
           ];
         };
 
