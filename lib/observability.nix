@@ -800,13 +800,13 @@ rec {
 
   # ── Grafana datasource UIDs ───────────────────────────────────────────
   #
-  # Fixed, because dashboards and the Alertmanager links inside them reference
-  # a datasource by UID and a generated UID would break them on every rebuild.
-  # VictoriaLogs was reserved before it existed (BOX-326) and is now provisioned
-  # by BOX-330; Alertmanager is still reserved and is BOX-329's.
+  # Fixed, because dashboards reference a datasource by UID and a generated UID
+  # would break them on every rebuild. VictoriaLogs was reserved before it
+  # existed (BOX-326) and is now provisioned by BOX-330. There is deliberately
+  # no Alertmanager entry: Grafana has unified alerting off, so its Alertmanager
+  # datasource plugin is unavailable (BOX-357).
   datasourceUids = {
     victoriaMetrics = "victoriametrics";
     victoriaLogs = "victorialogs";
-    alertmanager = "alertmanager";
   };
 }

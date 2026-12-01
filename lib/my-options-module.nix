@@ -307,12 +307,12 @@
       default = 9093;
       description = ''
         Loopback port Alertmanager listens on, which is where vmalert sends
-        alerts and where Grafana's Alertmanager datasource sends silences.
-        Alertmanager's upstream default.
+        alerts (`-notifier.url`), and which the agent scrapes for Alertmanager's
+        own metrics. Alertmanager's upstream default.
 
-        Never published: no Tailscale Serve entry, no firewall rule. Silences
-        are made through Grafana, so there is no reason for a second, uglier
-        UI to be reachable at all.
+        Never published: no Tailscale Serve entry, no firewall rule. Grafana
+        has no Alertmanager datasource (unified alerting is off, BOX-357), so
+        Alertmanager's web UI and API are reachable only from the host itself.
       '';
     };
     observabilityHostAddress = lib.mkOption {
