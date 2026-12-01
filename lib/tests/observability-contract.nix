@@ -633,6 +633,58 @@ let
   ourDashboardFiles = builtins.filter (f: !lib.hasPrefix "prebuilt-" f && f != overviewFile) dashboardFiles;
   ourDashboardUids = declaredUidsOf ourDashboardFiles;
 
+  # ── BOX-352: every query string our own dashboards send ─────────────
+  #
+  # Every feature dashboard (`featureDashboardFiles`: Overview included,
+  # the vendored prebuilts excluded — upstream JSON, not ours to police) as
+  # Grafana serves it, walked recursively for the PromQL it will actually run: panel `expr`s and
+  # the templating `query`/`definition` strings. Descriptions are prose and are
+  # deliberately not scanned, so a panel may *explain* a metric it no longer
+  # queries.
+  queryKeys = [
+    "expr"
+    "query"
+    "definition"
+  ];
+  queryStringsOf =
+    v:
+    if builtins.isAttrs v then
+      lib.concatLists (
+        lib.mapAttrsToList (
+          k: x: if builtins.elem k queryKeys && builtins.isString x then [ x ] else queryStringsOf x
+        ) v
+      )
+    else if builtins.isList v then
+      lib.concatMap queryStringsOf v
+    else
+      [ ];
+  featureDashboardQueries = lib.concatMap (
+    f:
+    map (q: {
+      file = f;
+      expr = q;
+    }) (queryStringsOf (builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"))))
+  ) featureDashboardFiles;
+
+  # `X or vector(0)` turns "X is absent" into a plausible 0, which is how the
+  # LLM *KV cache in use* stat read 0% for a metric llama.cpp no longer emits.
+  # One shape is exempt because there an empty result genuinely *is* zero:
+  # `count(<selector> == <n>) or vector(0)` counts series in a given state,
+  # and no series in that state is the answer 0, not a missing metric.
+  orVectorZeroOffenders = builtins.filter (
+    q:
+    lib.hasInfix "or vector(0)" q.expr && builtins.match "count\\(.* == [0-9]+\\) or vector\\(0\\)" q.expr == null
+  ) featureDashboardQueries;
+
+  # llama.cpp removed `kv_cache_usage_ratio` and `kv_cache_tokens` from
+  # llama-server's /metrics upstream (ggml-org/llama.cpp ef22b3e4a, which
+  # documents the removal); lumquat's build (b10685, 17252c769) emits neither
+  # and has no flag that restores them. A query for either is a panel that can
+  # only ever read No data.
+  removedLlamacppMetricQueries = builtins.filter (
+    q: lib.hasInfix "llamacpp:kv_cache_" q.expr
+  ) featureDashboardQueries;
+
   # Every uid Grafana will actually provision: one per file in the provider
   # directory, prebuilts included. The vendored VictoriaMetrics dashboards
   # keep their *upstream* uids (wNf0q_kZk etc.), not their file names, so a
@@ -1854,6 +1906,25 @@ let
             "llm"
           ];
       message = "A BOX-331 dashboard has no `ds_prometheus` templating variable, or hardcodes the VictoriaMetrics datasource UID. Either way it breaks when the datasource is renamed, which is precisely what the variable exists to prevent.";
+    }
+    # BOX-352: a missing metric must read "No data", never a fabricated 0.
+    {
+      # The walk must actually find queries, or the two checks below pass
+      # vacuously on an empty list.
+      assertion = builtins.any (q: lib.hasInfix "llamacpp:requests_deferred" q.expr) featureDashboardQueries;
+      message = "The BOX-352 dashboard query walk found no llamacpp:requests_deferred expression, so it is not reading the dashboards and the or-vector(0) and kv_cache gates below are vacuous.";
+    }
+    {
+      assertion = orVectorZeroOffenders == [ ];
+      message = "A feature dashboard expression ends in `or vector(0)`, which renders an absent metric as 0 instead of No data (BOX-352). Only `count(<selector> == <n>) or vector(0)` is exempt. Offenders: ${
+        lib.concatMapStringsSep "; " (q: "${q.file}: ${q.expr}") orVectorZeroOffenders
+      }";
+    }
+    {
+      assertion = removedLlamacppMetricQueries == [ ];
+      message = "A feature dashboard queries llamacpp:kv_cache_*, which llama.cpp no longer emits (BOX-352); the panel can only read No data. Offenders: ${
+        lib.concatMapStringsSep "; " (q: "${q.file}: ${q.expr}") removedLlamacppMetricQueries
+      }";
     }
     # ── BOX-332: textfile checks ─────────────────────────────────────────
 
