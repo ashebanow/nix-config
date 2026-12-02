@@ -60,7 +60,7 @@ Tailscale auth key is issued per node, so the host scope is per node
 | `host-lumquat` | `LUMQUAT_TAILSCALE_AUTH_KEY`, `FLAKEHUB_TOKEN`, `CACHIX_AUTH_TOKEN` | `host-secrets-populate.service` (root) — root-only files |
 | `host-yuzu` | `YUZU_TAILSCALE_AUTH_KEY`, `FLAKEHUB_TOKEN`, `CACHIX_AUTH_TOKEN` | `host-secrets-populate.service` (root) — root-only files |
 | `dev` | `LINEAR_API_KEY`, `VK_PI`, `VK_HERMES`, `VK_GATE`, `BIFROST_ADMIN_PASSWORD` | `host-secrets-populate.service` (root) — files readable by the operator user; see [ADR 0001](./docs/adr/0001-operator-tool-secrets-via-run-secrets.md) |
-| `openwebui` | `OPENWEBUI_TS_AUTHKEY`, `WEBUI_SECRET_KEY` | `openwebui-compose.service` |
+| `openwebui` | `OPENWEBUI_TS_AUTHKEY`, `VK_OPENWEBUI`, `WEBUI_SECRET_KEY` | `openwebui-secrets.service` (feeds the `openwebui` quadlet pod) |
 | `memory` | `MEMORY_TS_AUTHKEY`, `MNEMOSYNE_MCP_TOKEN` | `memory-secrets.service` (feeds the `memory` quadlet pod), `memory-health-check.service` |
 | `bifrost` | `BIFROST_TS_AUTHKEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `SUBQ_API_KEY`, `BIFROST_ADMIN_PASSWORD`, `VK_*` | `bifrost-secrets.service` (feeds the `bifrost` quadlet pod) |
 | `unifi-snmp` | `UNIFI_SNMP_USER`, `UNIFI_SNMP_PASSWORD` | SNMP collector on the observability host (resolved by hand for now) |
@@ -177,16 +177,16 @@ instead of degrading to an empty `BWS_ACCESS_TOKEN`.
 
 ### Container secrets (bifrost, openwebui, memory) — no files at rest
 
-The podman-compose systemd service (`openwebui-compose`; bifrost and memory are quadlet pods, below)
-runs `secretspec run -P production -S <scope> -- podman-compose
+Before BOX-361 the podman-compose systemd services (`bifrost-compose`, `openwebui-compose`, `memory-compose`)
+ran `secretspec run -P production -S <scope> -- podman-compose
 up -d`. SecretSpec injects the scope's values straight into the process
 environment; podman-compose substitutes them into `compose.yml`. **No `.env`
 file, no podman-secret readback** — values exist only in the process env.
 
 The periodic `memory-health-check` resolves `MNEMOSYNE_MCP_TOKEN` the same way.
 
-**Migrated stacks differ in one respect: they are not `podman-compose`.** The
-memory (BOX-362) and bifrost (BOX-363) stacks are quadlet pods run by the `podman` user's systemd
+**All three stacks are now quadlet pods, not `podman-compose`.** The
+memory (BOX-362), bifrost (BOX-363) and openwebui (BOX-364) stacks are run by the `podman` user's systemd
 user manager, which has no `LoadCredential` access to the root-only BWS token.
 So a system unit per stack, `<stack>-secrets.service` (`User=podman`; the system manager
 reads the token as root and hands it over as a credential), runs

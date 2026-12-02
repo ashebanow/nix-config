@@ -119,3 +119,23 @@ only the app stops, and the ownership restore of the sqlite files is unchanged.
   no longer managed and stay until removed by hand, after the old stack is gone.
 - Acceptance is a runtime property the contract test cannot see; the steps are in BOX-362.
 - Accepted risk from ADR 0002 stands: `quadlet-nix` is a one-maintainer module, pinned to a tag.
+
+## Open WebUI (BOX-364)
+
+`modules/features/llm.nix` builds the `openwebui` pod with `mkStack`; the existing volumes
+`openwebui_ts-state` and `openwebui_webui-data` are reused, so the tailnet identity, users and
+chats carry over. Differences from memory:
+
+- **Route to bifrost.** The app calls `https://ai.fluffy-walleye.ts.net/v1` over the tailnet (not
+  `llm-internal`), and MagicDNS does not resolve inside the shared netns, so the gateway node's
+  address is pinned in `/etc/hosts`. Compose put `extra_hosts` on the sidecar because podman
+  rejects it on a container that joins another's netns; with a pod it is the pod's `AddHost=`
+  (`podConfig`), which the infra container's `/etc/hosts` shares with both members.
+- **Env var rename.** The app reads its virtual key as `OPENAI_API_KEY`, the scope holds
+  `VK_OPENWEBUI`. `mkStack` takes `secretAliases` (`OPENAI_API_KEY = "VK_OPENWEBUI"`): the secrets
+  unit writes the alias to the tmpfs file too, and the container still receives it by name only.
+  `WEBUI_SECRET_KEY` is the same BWS item as before, so sessions stay valid.
+- **Pins.** Sidecar `tailscale:v1.98.4` (what `:latest` was). App `open-webui:v0.10.2`: the running
+  `:main` image was built from commit `ecd48e2`, which is exactly the `v0.10.2` tag. Open WebUI
+  runs database migrations on upgrade, so pinning to the running version avoids a surprise
+  migration at cutover; later bumps should be deliberate, after a copy of `openwebui_webui-data`.
