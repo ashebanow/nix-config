@@ -64,12 +64,12 @@
     llmServe = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Enable Tailscale Serve to publish LLM endpoints as paths on this node (not Tailscale Services — see TS-SERVE.MD).";
+      description = "Enable the Open WebUI quadlet stack (modules/features/openwebui.nix), served at openwebui.<tailnet> via its own Tailscale sidecar node.";
     };
     bifrostServe = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Enable the Bifrost LLM gateway compose stack, served at ai.<tailnet> via its own Tailscale sidecar node.";
+      description = "Enable the Bifrost LLM gateway quadlet stack, served at ai.<tailnet> via its own Tailscale sidecar node.";
     };
 
     # Access feature

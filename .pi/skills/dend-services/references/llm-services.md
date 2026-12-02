@@ -103,9 +103,9 @@ Strix Halo has 128 GB unified memory:
 
 ## Bifrost Gateway
 
-`bifrost-compose.service` (`compose/llm/bifrost-compose.yml` + `bifrost-config
-.json`, symlinked to `/etc/bifrost/`, gated on `my.bifrostServe`) runs
-`maximhq/bifrost` with a Tailscale sidecar, served at
+The `bifrost` quadlet pod (`modules/features/bifrost.nix`, ADR 0007; `bifrost-ts` + `bifrost-app`, user units; `bifrost-config
+.json` is mounted read-only from the store; gated on `my.bifrostServe`) runs
+`maximhq/bifrost` with a Tailscale sidecar in one pod, served at
 `https://ai.fluffy-walleye.ts.net`. It replaced the LiteLLM proxy. Providers:
 `qwen` (custom, → `qwen-35b-a3b:8080` on the bridge), native `anthropic` /
 `deepseek`, custom `minimax`. Remote keys come from the `bifrost` secret scope

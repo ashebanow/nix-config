@@ -922,6 +922,27 @@
         "type": "github"
       }
     },
+    "quadlet-nix": {
+      "inputs": {
+        "flake-parts": [
+          "flake-parts"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795374828,
+        "narHash": "sha256-IiIwOVT3g8+8O7IsKr7eGfs7agwhC0TX6nFlwqnBKWA=",
+        "owner": "mirkolenz",
+        "repo": "quadlet-nix",
+        "rev": "bbfa3d412322edda07106500ed2cdf54190dc306",
+        "type": "github"
+      },
+      "original": {
+        "owner": "mirkolenz",
+        "ref": "v1.10.0",
+        "repo": "quadlet-nix",
+        "type": "github"
+      }
+    },
     "rex": {
       "inputs": {
         "nixpkgs": "nixpkgs_9"
@@ -955,6 +976,7 @@
         "nixpkgs": "nixpkgs_7",
         "noctalia": "noctalia",
         "pi-nix": "pi-nix",
+        "quadlet-nix": "quadlet-nix",
         "rex": "rex",
         "worktrunk": "worktrunk"
       }

@@ -1,0 +1,46 @@
+# Is the Open WebUI stack's pod actually running? (BOX-364, parent BOX-361)
+#
+# Same reasoning as memory.rules.yaml (docs/adr/0007): the stack is rootless
+# quadlet units in the `podman` user's systemd manager, which node_exporter's
+# systemd collector cannot see, so the generic SystemdUnitFailed rule is blind
+# to openwebui-ts.service / openwebui-app.service failing. The podman exporter
+# (job="podman") reports every container; `podman_container_state == 2` is
+# running (the encoding is in llm.rules.yaml).
+#
+# Container names are pinned by `ContainerName=` in the units, so they match the
+# old compose names. The pod's infra container (openwebui-infra) is deliberately
+# not selected: it only holds the network namespace.
+#
+# Rule files are gathered by the observability host at build time, so a change
+# here means redeploying calamansi.
+groups:
+  - name: openwebui-stack
+    interval: 1m
+    rules:
+      # A stack container that exists but is not running: exited, stopped, or
+      # stuck. 5 minutes rides out a normal restart without paging for it.
+      - alert: OpenWebUIStackContainerNotRunning
+        expr: |
+          max by (instance, name) (
+            podman_container_state{job="podman",name=~"openwebui-ts|openwebui-app"}
+          ) != 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.name }} on {{ $labels.instance }} is not running'
+          description: 'Container {{ $labels.name }} has not been running for 5 minutes. It belongs to the openwebui pod, run by user units: check `systemctl --user -M podman@ status {{ $labels.name }}` and `journalctl --user-unit {{ $labels.name }}` on {{ $labels.instance }}.'
+
+      # A stack container that does not exist at all: the units never started,
+      # or something removed them. `!= 2` above is silent about a missing series.
+      - alert: OpenWebUIStackContainerMissing
+        expr: |
+          count by (instance) (
+            podman_container_state{job="podman",name=~"openwebui-ts|openwebui-app"}
+          ) < 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }} is missing an openwebui stack container'
+          description: 'Fewer than two of openwebui-ts and openwebui-app exist on {{ $labels.instance }} for 5 minutes. The units may have failed to start: check `systemctl --user -M podman@ status openwebui-pod openwebui-ts openwebui-app`.'

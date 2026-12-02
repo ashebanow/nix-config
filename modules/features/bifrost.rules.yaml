@@ -133,3 +133,39 @@ groups:
             `journalctl -u textfile-check-bifrost-logs-db` on {{ $labels.instance }}.
             If the file was renamed by a bifrost upgrade, this is what notices —
             the schema it queries is bifrost's own, not ours.
+
+  # ── Is the bifrost pod actually running? (BOX-363, parent BOX-361) ────
+  #
+  # The stack is rootless quadlet units in the `podman` user's systemd manager
+  # (docs/adr/0007), which node_exporter's systemd collector cannot see, so
+  # SystemdUnitFailed is blind to bifrost-ts/bifrost-app failing. The podman
+  # exporter reports every container; `podman_container_state == 2` is running
+  # (encoding in llm.rules.yaml). Container names are pinned (`ContainerName=`),
+  # so these selectors match the old compose names. The pod's infra container
+  # (bifrost-infra) is deliberately not selected: it only holds the netns.
+  - name: bifrost-stack
+    interval: 1m
+    rules:
+      - alert: BifrostStackContainerNotRunning
+        expr: |
+          max by (instance, name) (
+            podman_container_state{job="podman",name=~"bifrost-ts|bifrost-app"}
+          ) != 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.name }} on {{ $labels.instance }} is not running'
+          description: 'Container {{ $labels.name }} has not been running for 5 minutes. It belongs to the bifrost pod, run by user units: check `systemctl --user -M podman@ status {{ $labels.name }}` and `journalctl --user-unit {{ $labels.name }}` on {{ $labels.instance }}. The weekly bifrost-vacuum stops bifrost-app for seconds, well inside the 5 minutes.'
+
+      - alert: BifrostStackContainerMissing
+        expr: |
+          count by (instance) (
+            podman_container_state{job="podman",name=~"bifrost-ts|bifrost-app"}
+          ) < 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }} is missing a bifrost stack container'
+          description: 'Fewer than two of bifrost-ts and bifrost-app exist on {{ $labels.instance }} for 5 minutes. The units may have failed to start: check `systemctl --user -M podman@ status bifrost-pod bifrost-ts bifrost-app`.'

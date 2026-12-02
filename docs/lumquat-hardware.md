@@ -61,7 +61,7 @@ other kernel-parameter change should be justified.
 
 - Model catalog, model container: `modules/features/llm.nix`, `lib/models.nix`
 - Gateway: `modules/features/bifrost.nix`, `compose/llm/bifrost-config.json`
-- Browser client: `compose/llm/openwebui-compose.yml`
+- Browser client: the `openwebui` quadlet pod in `modules/features/llm.nix`
 - Reliability gate: `docs/bifrost-reliability-gate.md`
 
 ## GPU telemetry: what gfx1151 exposes to node_exporter

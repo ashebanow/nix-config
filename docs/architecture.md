@@ -96,6 +96,7 @@ nix-config/                   # Bare repo (worktrees for each host)
 │   │   ├── features/         # Dendritic feature modules
 │   │   │   ├── nixos-base.nix         # Timezone, base packages
 │   │   │   ├── llm.nix               # LLM serving (podman + quadlets)
+│   │   │   ├── openwebui.nix         # Open WebUI quadlet pod
 │   │   │   ├── access.nix             # Tailscale access + fallback SSH
 │   │   │   ├── cockpit.nix             # Cockpit web UI
 │   │   │   ├── podman-base.nix         # Podman/quadlet infrastructure
@@ -213,7 +214,7 @@ _: {
   my.base = true;
   my.baseUsername = "podman";
   my.llm = true;        # llama.cpp containers (modules/features/llm.nix)
-  my.llmServe = true;   # Open WebUI compose stack
+  my.llmServe = true;   # Open WebUI quadlet stack (modules/features/openwebui.nix)
   my.bifrostServe = true; # Bifrost LLM gateway (modules/features/bifrost.nix)
   my.llmModelStorage = "/var/lib/llm-models";
   my.access = true;     # Tailscale + SSH
@@ -292,9 +293,9 @@ _: {
 
 ### LLM Gateway (Bifrost)
 
-`modules/features/bifrost.nix` (gated on `my.bifrostServe`) runs a
-`podman-compose` stack: a `maximhq/bifrost` gateway sharing a Tailscale
-sidecar's netns, served at `https://ai.fluffy-walleye.ts.net`. It replaced the
+`modules/features/bifrost.nix` (gated on `my.bifrostServe`) runs a quadlet
+pod (ADR 0007): a `maximhq/bifrost` gateway and a Tailscale sidecar sharing the
+pod's netns, served at `https://ai.fluffy-walleye.ts.net`. It replaced the
 LiteLLM proxy.
 
 - **Config**: `compose/llm/bifrost-config.json`, bind-mounted read-only from the
@@ -306,7 +307,7 @@ LiteLLM proxy.
 - **Storage**: sqlite config + request-log stores in a named volume; 7-day log
   retention, with a weekly `bifrost-vacuum` timer to reclaim the space, since
   bifrost's cleaner deletes rows but never VACUUMs (BOX-202). Survives rebuilds
-  (`down` without `-v`, `restartTriggers` on the unit).
+  (named volumes are kept; a changed unit restarts the pod).
 - **Access**: Tailscale is the perimeter — the gateway binds loopback inside the
   sidecar netns, and nothing is on a host port. Client attribution is by
   **bifrost virtual keys** (BOX-149): the gateway knows one key per client tool
@@ -463,9 +464,10 @@ scripts/populate-host-secrets.sh # materializes the 2 file-backed host secrets
   the per-node `host-<host>` scope against the `production` profile and writes
   `/run/secrets/tailscale-auth-key` and `/run/secrets/flakehub-token` (the only
   file-backed consumers).
-- **Container secrets** (bifrost, openwebui, memory): the compose systemd
-  services run `secretspec run -P production -S <scope> -- podman-compose up -d`,
-  injecting values straight into the process env (no `.env`).
+- **Container secrets** (memory, bifrost, Open WebUI): each stack is a quadlet
+  pod. A root-managed `<stack>-secrets.service` resolves the scope into a 0400
+  file on tmpfs that the rootless containers read as an `EnvironmentFile`; see
+  `lib/tailscale-sidecar-stack.nix` and ADR 0007.
 
 ### Bootstrap
 
