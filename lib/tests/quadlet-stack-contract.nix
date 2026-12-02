@@ -54,6 +54,16 @@ let
         "BIFROST_ADMIN_PASSWORD"
       ];
     }
+    {
+      name = "openwebui";
+      secrets = [
+        "OPENWEBUI_TS_AUTHKEY"
+        "VK_OPENWEBUI"
+        "WEBUI_SECRET_KEY"
+      ];
+      # VK_OPENWEBUI reaches the app under the name Open WebUI reads.
+      passedAs.VK_OPENWEBUI = "OPENAI_API_KEY";
+    }
   ];
 
   stackAssertions =
@@ -108,7 +118,7 @@ let
       # Every secret reaches a container by name only (`Environment=NAME`).
       (mustHave (builtins.all (
         v:
-        builtins.any (t: hasLine "Environment=${v}" t) [
+        builtins.any (t: hasLine "Environment=${s.passedAs.${v} or v}" t) [
           ts.text
           app.text
         ]
@@ -249,7 +259,34 @@ let
       ) "bifrost rules must alert on podman_container_state")
     ];
 
-  assertions = lib.concatMap stackAssertions stacks ++ memoryExtra ++ bifrostExtra;
+  openwebuiExtra =
+    let
+      ts = q.containers.openwebui-ts;
+      app = q.containers.openwebui-app;
+      pod = q.pods.openwebui;
+      mustHave = ok: msg: { inherit ok msg; };
+    in
+    [
+      # The tailnet identity and the users/chats live in the compose project's
+      # existing named volumes.
+      (mustHave (has "Volume=openwebui_ts-state:/var/lib/tailscale" ts.text) "openwebui-ts must reuse the openwebui_ts-state volume")
+      (mustHave (has "Volume=openwebui_webui-data:/app/backend/data" app.text) "openwebui-app must reuse the openwebui_webui-data volume")
+      # The app reaches bifrost by its tailnet URL. MagicDNS does not resolve in
+      # the shared netns, so the pod pins the gateway node's address; podman
+      # rejects extra hosts on a container that joins another's netns, and a
+      # pod is the namespace owner here.
+      (mustHave (has "AddHost=ai.fluffy-walleye.ts.net:100.106.204.40" pod.text) "the pod must pin ai.fluffy-walleye.ts.net in the shared /etc/hosts")
+      (mustHave (!(has "AddHost=" app.text) && !(has "AddHost=" ts.text)) "extra hosts belong on the pod, not a member container")
+      (mustHave (hasLine "Environment=OPENAI_API_BASE_URL=https://ai.fluffy-walleye.ts.net/v1" app.text) "openwebui-app must keep its bifrost URL")
+      (mustHave (!(has ":main" app.text) && !(has ":latest" app.text)) "the app image must be pinned, not a floating tag")
+      (mustHave (has "Image=ghcr.io/open-webui/open-webui:v" app.text) "openwebui-app must run a pinned Open WebUI release")
+      # The container-state alerts: the stack's units are invisible to node_exporter.
+      (mustHave (
+        builtins.elem "openwebui" (builtins.attrNames cfg.my.observability.rules)
+      ) "the openwebui stack must declare its container-state alert rules")
+    ];
+
+  assertions = lib.concatMap stackAssertions stacks ++ memoryExtra ++ bifrostExtra ++ openwebuiExtra;
   failed = builtins.filter (a: !a.ok) assertions;
 in
 if failed == [ ] then

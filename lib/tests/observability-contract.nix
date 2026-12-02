@@ -1821,6 +1821,7 @@ let
           "lumquat-bifrost.0.yaml"
           "lumquat-llm.0.yaml"
           "lumquat-memory.0.yaml"
+          "lumquat-openwebui.0.yaml"
         ];
       message = "calamansi's gathered rule file set changed. If a feature just added rules, name its file here so the set stays deliberate; if not, something is being gathered that should not be.";
     }
@@ -2010,8 +2011,9 @@ let
           "bifrost"
           "llm"
           "memory"
+          "openwebui"
         ];
-      message = "lumquat's rulesets are not exactly `bifrost` (BOX-332), `llm` (BOX-331) and `memory` (BOX-362). BOX-331's container and llama.cpp rules belong to modules/features/llm.nix, guarded by its own flag.";
+      message = "lumquat's rulesets are not exactly `bifrost` (BOX-332), `llm` (BOX-331), `memory` (BOX-362) and `openwebui` (BOX-364). BOX-331's container and llama.cpp rules belong to modules/features/llm.nix, guarded by its own flag.";
     }
     {
       assertion = lumquatRulesets.llm.type == "metrics";
