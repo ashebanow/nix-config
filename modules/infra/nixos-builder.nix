@@ -9,7 +9,12 @@
   ...
 }:
 let
-  inherit (inputs) nixos-hardware home-manager determinate;
+  inherit (inputs)
+    nixos-hardware
+    home-manager
+    determinate
+    quadlet-nix
+    ;
   system = "x86_64-linux";
 
   # Collect deferred modules registered by feature modules
@@ -152,6 +157,8 @@ let
           nixos-hardware.nixosModules.common-cpu-amd
           home-manager.nixosModules.home-manager
           determinate.nixosModules.default
+          # Inert until a feature sets `virtualisation.quadlet.enable`.
+          quadlet-nix.nixosModules.default
           (hostDir + "/configuration.nix")
           (hostDir + "/hardware-configuration.nix")
           { nixpkgs.overlays = overlays; }
