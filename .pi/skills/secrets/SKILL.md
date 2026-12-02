@@ -37,7 +37,7 @@ Each consumer resolves only its own scope:
 | Scope | Consumer |
 |-------|----------|
 | `host-<host>` | `host-secrets-populate.service` (tailscale node key + flakehub) |
-| `bifrost` | `bifrost-compose.service` |
+| `bifrost` | `bifrost-secrets.service` (feeds the `bifrost` quadlet pod) |
 | `openwebui` | `openwebui-compose.service` |
 | `memory` | `memory-secrets.service` (feeds the `memory` quadlet pod), `memory-health-check.service` |
 | `alerting` | Alertmanager on the observability host (BOX-329) — human-only setup, see [`docs/runbooks/alerting-accounts.md`](../../../docs/runbooks/alerting-accounts.md) |

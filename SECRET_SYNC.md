@@ -62,7 +62,7 @@ Tailscale auth key is issued per node, so the host scope is per node
 | `dev` | `LINEAR_API_KEY`, `VK_PI`, `VK_HERMES`, `VK_GATE`, `BIFROST_ADMIN_PASSWORD` | `host-secrets-populate.service` (root) — files readable by the operator user; see [ADR 0001](./docs/adr/0001-operator-tool-secrets-via-run-secrets.md) |
 | `openwebui` | `OPENWEBUI_TS_AUTHKEY`, `WEBUI_SECRET_KEY` | `openwebui-compose.service` |
 | `memory` | `MEMORY_TS_AUTHKEY`, `MNEMOSYNE_MCP_TOKEN` | `memory-secrets.service` (feeds the `memory` quadlet pod), `memory-health-check.service` |
-| `bifrost` | `BIFROST_TS_AUTHKEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `SUBQ_API_KEY`, `BIFROST_ADMIN_PASSWORD`, `VK_*` | `bifrost-compose.service` |
+| `bifrost` | `BIFROST_TS_AUTHKEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `SUBQ_API_KEY`, `BIFROST_ADMIN_PASSWORD`, `VK_*` | `bifrost-secrets.service` (feeds the `bifrost` quadlet pod) |
 | `unifi-snmp` | `UNIFI_SNMP_USER`, `UNIFI_SNMP_PASSWORD` | SNMP collector on the observability host (resolved by hand for now) |
 | `alerting` | `PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY`, `HEALTHCHECKS_PING_URL` | Alertmanager on the observability host (BOX-329); accounts and values are set up by hand — see [`docs/runbooks/alerting-accounts.md`](./docs/runbooks/alerting-accounts.md) |
 
@@ -177,8 +177,8 @@ instead of degrading to an empty `BWS_ACCESS_TOKEN`.
 
 ### Container secrets (bifrost, openwebui, memory) — no files at rest
 
-The podman-compose systemd services (`bifrost-compose`, `openwebui-compose`)
-run `secretspec run -P production -S <scope> -- podman-compose
+The podman-compose systemd service (`openwebui-compose`; bifrost and memory are quadlet pods, below)
+runs `secretspec run -P production -S <scope> -- podman-compose
 up -d`. SecretSpec injects the scope's values straight into the process
 environment; podman-compose substitutes them into `compose.yml`. **No `.env`
 file, no podman-secret readback** — values exist only in the process env.
@@ -186,9 +186,9 @@ file, no podman-secret readback** — values exist only in the process env.
 The periodic `memory-health-check` resolves `MNEMOSYNE_MCP_TOKEN` the same way.
 
 **Migrated stacks differ in one respect: they are not `podman-compose`.** The
-memory stack (BOX-362) is a quadlet pod run by the `podman` user's systemd
+memory (BOX-362) and bifrost (BOX-363) stacks are quadlet pods run by the `podman` user's systemd
 user manager, which has no `LoadCredential` access to the root-only BWS token.
-So a system unit, `memory-secrets.service` (`User=podman`; the system manager
+So a system unit per stack, `<stack>-secrets.service` (`User=podman`; the system manager
 reads the token as root and hands it over as a credential), runs
 `secretspec run -P production -S memory --` a script that writes the scope's
 variables to `/run/memory-secrets/env` (a 0700 tmpfs RuntimeDirectory owned by

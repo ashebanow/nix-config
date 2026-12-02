@@ -95,6 +95,16 @@ volumes, and keep container names. Extra networks (bifrost's `llm-internal`) go 
 stop and start `bifrost-app` through the user manager instead. A new stack extends `stacks` in
 `lib/tests/quadlet-stack-contract.nix`.
 
+**Bifrost (BOX-363) settled three details.** The `llm-internal` bridge stays a system unit
+(`podman-network-llm-internal.service`, llm.nix), because the model container's unit orders against
+it and a system unit cannot order against a user unit; it is already in the `podman` user's podman
+namespace, as both stacks are. The pod sets `Network=llm-internal` and its unit waits, bounded, for
+the network to exist (`podServiceConfig`). The sidecar runs `--accept-dns=false` (`tsAcceptDns`)
+so aardvark resolves `qwen-35b-a3b`. Provider keys that secretspec marks optional are written as
+empty strings, as compose's substitution did (`optionalVars`). The vacuum, a root system unit,
+stops and starts `bifrost-app` with `runuser -u podman -- env XDG_RUNTIME_DIR=… systemctl --user`;
+only the app stops, and the ownership restore of the sqlite files is unchanged.
+
 ## Consequences
 
 - Cutover is not seamless: switching stops `memory-compose.service` (`podman-compose down`, which

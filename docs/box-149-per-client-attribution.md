@@ -94,7 +94,7 @@ The gateway and the client each resolve the *same* BWS item:
 
 - **Gateway**: `bifrost-config.json` references the value by name —
   `"value": "env.VK_PI"` — exactly as it already does for
-  `env.ANTHROPIC_API_KEY`. `bifrost-compose.yml` passes `VK_PI=${VK_PI}` and the
+  `env.ANTHROPIC_API_KEY`. `modules/features/bifrost.nix` passes `VK_PI` by name and the
   `bifrost` secretspec scope supplies it.
 - **Client**: chezmoi resolves it at apply time via `bitwardenSecrets`, the same
   function `private_config.yaml.tmpl` already uses for an `x-api-key`.
@@ -271,9 +271,9 @@ reasoning is recorded here instead.
   hermes' `.tmpl` was already there and shows the `bitwardenSecrets` pattern;
   it was not used, because `secretspec run` keeps the value in the process env
   rather than on disk.
-- **`bifrost-config.json` and `bifrost-compose.yml` are both `restartTriggers`**
-  on `bifrost-compose.service`, so a VK change restarts the stack; the named
-  data volume and its logs survive (`down`, no `-v`).
+- **`bifrost-config.json` is bind-mounted by store path** (BOX-363; was a `restartTrigger`)
+  into the `bifrost-app` unit text, so a VK change restarts the app; the named
+  data volume and its logs survive.
 - Adding `VK_*` to the `bifrost` secretspec scope is the only manifest change;
   the scope is consumed only by that service, so least-privilege holds. Open
   WebUI consumes `VK_OPENWEBUI` through its own existing `openwebui` scope — a
