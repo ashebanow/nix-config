@@ -40,7 +40,6 @@
 #   tsHostname     tailnet hostname of the sidecar node
 #   tsStateVolume  EXISTING named volume holding the tailnet identity
 #   serveTarget    what `tailscale serve` proxies to (the app, on localhost)
-#   tsImage        sidecar image; pin a tag, never :latest
 #   app            { containerConfig, serviceConfig?, unitConfig?, secretEnv? }
 #                  passed to the app container; `secretEnv` is the subset of
 #                  secretVars the app receives
@@ -76,7 +75,6 @@
   tsHostname,
   tsStateVolume,
   serveTarget,
-  tsImage,
   app,
   podConfig ? { },
   podUnitConfig ? { },
@@ -90,6 +88,11 @@
   builds ? { },
 }:
 let
+  # The sidecar every stack runs, one pin to bump. A tag, never :latest: the
+  # stacks were on :latest, which made a restart a silent upgrade; this is the
+  # version they were running when they migrated.
+  tailscaleImage = "docker.io/tailscale/tailscale:v1.98.4";
+
   cfg = config.my;
   user = cfg.baseUsername;
   uid = config.users.users.${user}.uid;
@@ -267,7 +270,7 @@ in
         {
           inherit uid;
           containerConfig = {
-            Image = tsImage;
+            Image = tailscaleImage;
             ContainerName = "${name}-ts";
             Pod = podUnit.ref;
             Volume = [

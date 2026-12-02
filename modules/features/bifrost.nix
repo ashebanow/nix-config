@@ -131,7 +131,6 @@ _: {
         # holds the tailnet identity; renaming it re-registers the node.
         tsStateVolume = "bifrost_ts-state";
         serveTarget = "http://localhost:8080";
-        tsImage = "docker.io/tailscale/tailscale:v1.98.4";
         # BOX-140: bifrost reaches llama-server over this bridge, not the
         # tailnet. The pod's infra container owns the netns now, so the bridge
         # attaches to the *pod*; both containers see it, and aardvark resolves

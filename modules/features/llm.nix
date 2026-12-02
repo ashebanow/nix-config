@@ -42,9 +42,6 @@ _: {
         # holds the tailnet identity; renaming it re-registers the node.
         tsStateVolume = "openwebui_ts-state";
         serveTarget = "http://localhost:8080";
-        # Pinned: the sidecar was running :latest at v1.98.4 (the image bifrost
-        # and memory pin) when this migrated, so nothing changes version.
-        tsImage = "docker.io/tailscale/tailscale:v1.98.4";
         # Open WebUI sends VK_OPENWEBUI as the bearer key (BOX-199, parent
         # BOX-149): the gateway records it as `virtual_key_name: openwebui`.
         # It is an attribution label, not authorization (BOX-193 owns that).

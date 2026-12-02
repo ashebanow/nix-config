@@ -38,9 +38,6 @@ _: {
         # It holds the tailnet identity; renaming it re-registers the node.
         tsStateVolume = "memory_ts-state";
         serveTarget = "http://localhost:8000";
-        # Pinned: the sidecar was running :latest at v1.98.4 (same image as
-        # bifrost's pin) when this migrated, so nothing changes version.
-        tsImage = "docker.io/tailscale/tailscale:v1.98.4";
         # The app image, built from the repo Dockerfile. The tag carries the
         # Dockerfile's hash, so editing it changes memory-app's unit text (which
         # restarts it) and the build unit's text (which rebuilds). It rebuilds
