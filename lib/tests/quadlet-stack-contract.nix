@@ -279,7 +279,7 @@ let
       (mustHave (
         !(has "AddHost=" app.text) && !(has "AddHost=" ts.text)
       ) "extra hosts belong on the pod, not a member container")
-      (mustHave (hasLine "Environment=OPENAI_API_BASE_URL=https://ai.fluffy-walleye.ts.net/v1" app.text) "openwebui-app must keep its bifrost URL")
+      (mustHave (hasLine "Environment=\"OPENAI_API_BASE_URL=https://ai.fluffy-walleye.ts.net/v1\"" app.text) "openwebui-app must keep its bifrost URL")
       (mustHave (
         !(has ":main" app.text) && !(has ":latest" app.text)
       ) "the app image must be pinned, not a floating tag")
