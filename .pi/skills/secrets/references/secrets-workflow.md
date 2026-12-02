@@ -20,17 +20,12 @@
    secrets = ["MY_SERVICE_TS_AUTHKEY"]
    ```
 
-3. **Consume it** in the module. For a podman-compose service, wrap the start
-   command in `secretspec run` so the value is injected as an env var:
-
-   ```nix
-   ExecStart = pkgs.writeShellScript "my-compose-start" ''
-     set -e
-     export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-     exec ${pkgs.secretspec}/bin/secretspec run -P production -S my-service -- \
-       ${pkgs.podman-compose}/bin/podman-compose -f /etc/my/compose.yml up -d
-   '';
-   ```
+3. **Consume it** in the module. For a container stack, call `mkStack`
+   (`lib/tailscale-sidecar-stack.nix`) with `secretVars`, `tsAuthKeyVar` and
+   `app.secrets`; its `<stack>-secrets.service` runs `secretspec run -P
+   production -S my-service --` a script that creates podman secrets (shell
+   driver on tmpfs) and the containers receive them as `Secret=...,type=env`.
+   Never pass a secret as `Environment=` (it would appear in `podman inspect`).
 
 4. **Verify**:
 

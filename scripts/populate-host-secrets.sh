@@ -26,8 +26,9 @@
 # absent value aborts. `dev` secrets are operator-tool secrets (docs/adr/0001):
 # user-readable, and optional — an absent value skips the file with a notice
 # rather than failing the unit, because no service depends on them.
-# Every other secret is delivered straight into process environments via
-# `secretspec run` (no env files, no podman-secret readback).
+# Container secrets are not delivered here: each stack's `<stack>-secrets`
+# unit creates podman secrets (shell driver on tmpfs; docs/adr/0007). Any other
+# secret goes straight into a process environment via `secretspec run`.
 set -euo pipefail
 
 fail() {

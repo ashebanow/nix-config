@@ -61,5 +61,8 @@ secrets = ["LUMQUAT_TAILSCALE_AUTH_KEY", "FLAKEHUB_TOKEN", "CACHIX_AUTH_TOKEN"]
 
 - Never commit plaintext secrets.
 - The bootstrap token file is root-only (0600); provision via `just bootstrap-bws`.
-- Prefer `secretspec run` (env injection) over `.env` files or podman-secret readback.
+- Prefer `secretspec run` (env injection) over `.env` files. For containers, secrets are
+  podman secrets with the **shell driver on tmpfs** (never the default file driver, which
+  stores values at rest), passed as `Secret=<name>,type=env,target=VAR` and never as
+  `Environment=`/`EnvironmentFile=` (those put values in `podman inspect` and podman's db).
 - File-backed consumers (tailscale, determinate-nixd) are the only secrets written to disk.

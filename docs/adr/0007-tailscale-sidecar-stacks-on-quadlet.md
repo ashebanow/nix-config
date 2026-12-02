@@ -34,29 +34,75 @@ Consequence: system units cannot order against these units. `memory-health-check
 `memory-backup` drop their `after`/`requires` on the old compose unit; the health check is end to
 end and fails loudly when the stack is absent.
 
-**Secrets: a system unit writes a tmpfs env file.** The BWS token is root-only and delivered by
-`LoadCredential`, which a user-manager unit cannot read. So `<stack>-secrets.service` (a system unit
-with `User=podman`; the system manager reads the token as root and passes it as a credential) runs
-`secretspec run -P production -S <scope> --` a script writing the scope's variables to
-`/run/<stack>-secrets/env`: a 0700 `RuntimeDirectory` owned by `podman`, file 0400, renamed into
-place atomically. Containers read it as `EnvironmentFile=-` and receive each variable by name only
-(`Environment=NAME`). No `.env` at rest (tmpfs), no value in the store or any unit text
-(`Environment=NAME`, never `NAME=value`), no secret in a process argument. **Caveat, no regression
-from compose:** the environment a container is created with is stored in its config under
-`~/.local/share/containers/` and shown by `podman inspect`, so the values do exist on disk inside
-podman's own storage, as they did before. Podman's own secrets were rejected: the default file
-driver stores values on disk. The sidecar's start script reads its auth key from the environment by
-name. Containers `ExecStartPre` a bounded wait (120 s, logging why it gave up) for the file, because
-the user manager can start before the system unit has written it; `TimeoutStartSec` is 300 s and the
-start-limit window is disabled so a late secret is retried, not given up on. Re-running the secrets
-unit while the stack is up bounces the pod, so a rotated value reaches the containers; this includes
-a deploy that changes `secretspec.toml` or the unit, which therefore also restarts the stack. At
-boot nothing is restarted.
+**Secrets: podman secrets, shell driver, backed by tmpfs.** The BWS token is root-only and delivered
+by `LoadCredential`, which a user-manager unit cannot read. So `<stack>-secrets.service` (a system
+unit with `User=podman`; the system manager reads the token as root and passes it as a credential)
+runs `secretspec run -P production -S <scope> --` a script that, per variable, removes any previous
+`<stack>-<VAR>` podman secret and runs `podman secret create --driver shell` with the value on
+**stdin** (a shell builtin, never a command line). The driver's `store` command writes the value to
+`/run/<stack>-secrets/data/<id>` (the 0700 `RuntimeDirectory` owned by `podman`, on tmpfs); `lookup`
+reads it back when a container starts; `list` and `delete` complete the driver.
 
-**Restart on change.** Config changes the unit text, so quadlet-nix restarts the unit on switch:
-the start script is a store path in the unit, the image tag carries the Dockerfile hash, and the
-env var names are in the text. The `restartTriggers` of the secrets unit (the manifest) bounce the
-pod. A secret *value* rotated in BWS is picked up by `systemctl restart <stack>-secrets`.
+The driver commands use absolute store paths, because the lookup runs under the user manager's
+`podman`, not under this unit's `PATH`. `store` sets its own `umask 077`: podman runs it in its own
+context, so the script's umask does not reach it (the files first came out 0644; they are 0600 now,
+measured). `delete` must be `rm -f`: after a reboot the tmpfs files are gone but podman still knows
+the secret, and a failing delete would make it impossible to remove or replace. The script removes
+and re-creates rather than using `create --replace`, because with the shell driver podman 6.1.4 runs
+`delete` for a not-yet-existing name with an empty id, and a delete that succeeds there made it drop
+another secret. A readiness marker, `/run/<stack>-secrets/ready`, is written last.
+
+Containers receive secrets through quadlet `Secret=<stack>-<VAR>,type=env,target=<NAME>`; there is
+no `EnvironmentFile=` and no `Environment=<secret>` any more. The sidecar gets only its auth key,
+the app only its own variables (`app.secrets`; `app.secretTargets` renames one, e.g. Open WebUI's
+`OPENAI_API_KEY` from `VK_OPENWEBUI`). The sidecar's start script reads its key from the environment
+by name. Containers `ExecStartPre` a bounded wait (120 s, logging why it gave up) for the marker,
+because the user manager can start before the system unit has created the secrets; `TimeoutStartSec`
+is 300 s and the start-limit window is disabled so late secrets are retried, not given up on.
+Re-running the secrets unit while the stack is up bounces the pod (the driver is consulted only at
+container start), so a rotated value reaches the containers; this includes a deploy that changes
+`secretspec.toml` or the unit, which therefore also restarts the stack. At boot nothing is
+restarted.
+
+**Known window.** The marker is checked by `ExecStartPre`, but podman resolves `Secret=` a moment
+later, at container creation. A secrets-unit rerun that lands in between (it removes and re-creates
+each secret) can make that one start fail with "no such secret". `Restart=always` retries it, and
+the rerun's own bounce restarts the pod anyway, so it self-heals.
+
+Podman's default file driver was rejected: it keeps values (base64) in
+`~/.local/share/containers/storage/secrets/filedriver/secretsdata.json`, on disk. The environment
+variables of the previous design (`EnvironmentFile=` plus `Environment=NAME`) put every value in
+`podman inspect` and podman's database; secrets do not. Where a value can be seen (tested on podman
+6.1.4, rootless, with dummy values):
+
+| Place | env file (before) | podman secret, shell driver (now) |
+| --- | --- | --- |
+| Nix store, unit text, process arguments | no | no |
+| `podman inspect` | value | not shown |
+| podman `db.sql` | value | not stored (secret name only) |
+| podman secret metadata (`secrets.json`) | n/a | names and driver commands, no values |
+| Secret store at rest | n/a | tmpfs files, 0600 in a 0700 dir, gone at reboot |
+| OCI runtime spec `overlay-containers/<id>/userdata/config.json` | value | **value**, while the container exists |
+| Container's own environment | value | value |
+
+The residual is the OCI runtime spec: podman writes the final environment, secret values included,
+into it for the runtime, whatever the driver. Quadlet runs containers with `--rm`, so it is removed
+when the container stops. It is readable by `podman` and root, as the container's environment was.
+
+**Every stack variable is required: a behaviour change.** Podman refuses an empty secret ("secret
+data must be larger than 0"), and a container whose `Secret=` does not exist does not start. Under
+compose, bifrost's four provider keys were `required = false` and an unset one was substituted as an
+empty string, which never authenticated. They are now `required = true` in secretspec.toml, so a
+missing key fails `bifrost-secrets.service` by name and the stack does not start, instead of a
+provider silently receiving a non-key. A placeholder value was considered and rejected by the owner
+as the quieter failure. All four are set on lumquat today. Dropping a provider means removing it
+from `config.json` and the scope together. The contract test asserts every stack variable is
+required.
+
+**Restart on change.** Config changes the unit text, so quadlet-nix restarts the unit on switch: the
+start script is a store path in the unit, the image tag carries the Dockerfile hash, and the secret
+names and targets are in the text. The `restartTriggers` of the secrets unit (the manifest) bounce
+the pod. A secret *value* rotated in BWS is picked up by `systemctl restart <stack>-secrets`.
 
 **Image build: a quadlet `.build` unit.** `mnemosyne-memory` was rebuilt on every start by an
 `ExecStartPre`. It is now `mnemosyne.build`, tagged `localhost/mnemosyne-memory:<dockerfile hash>`
@@ -104,9 +150,8 @@ stop and start `bifrost-app` through the user manager instead. A new stack exten
   order against a user-manager unit. It is already in the `podman` user's podman namespace, as the
   stacks are. The bifrost pod joins it with `Network=llm-internal` and its unit waits, bounded, for
   the network to exist (`podServiceConfig`, with `podRetry` so a late bridge is retried). The
-  sidecar runs `--accept-dns=false` (`tsAcceptDns`) so aardvark resolves `qwen-35b-a3b`. Provider
-  keys that secretspec marks optional are written as empty strings, as compose's substitution did
-  (`optionalVars`).
+  sidecar runs `--accept-dns=false` (`tsAcceptDns`) so aardvark resolves `qwen-35b-a3b`. Its
+  provider keys are required in secretspec (see Secrets).
 - *The vacuum stops only the app.* `bifrost-vacuum`, a root system unit, stops and starts
   `bifrost-app` through the stack's `userSystemctl` helper. This is a deliberate change from
   compose, where it stopped the whole `bifrost-compose.service` and the tailnet node went offline
@@ -149,8 +194,8 @@ chats carry over. Differences from memory:
   rejects it on a container that joins another's netns; with a pod it is the pod's `AddHost=`
   (`podConfig`), which the infra container's `/etc/hosts` shares with both members.
 - **Env var rename.** The app reads its virtual key as `OPENAI_API_KEY`, the scope holds
-  `VK_OPENWEBUI`. `mkStack` takes `secretAliases` (`OPENAI_API_KEY = "VK_OPENWEBUI"`): the secrets
-  unit writes the alias to the tmpfs file too, and the container still receives it by name only.
+  `VK_OPENWEBUI`. `mkStack`'s `app.secretTargets` (`VK_OPENWEBUI = "OPENAI_API_KEY"`) maps the
+  podman secret `openwebui-VK_OPENWEBUI` onto that name inside the container.
   `WEBUI_SECRET_KEY` is the same BWS item as before, so sessions stay valid.
 - **Pins (checked against the registry and lumquat, 2026-12-01).** Sidecar `tailscale:v1.98.4`:
   its digest `sha256:25cde9ad...` is the image the running sidecars use (`:latest` was the same).

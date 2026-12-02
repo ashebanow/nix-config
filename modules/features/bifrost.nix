@@ -12,10 +12,11 @@
 #
 # Secrets (bifrost scope: BIFROST_TS_AUTHKEY for the sidecar; the remote
 # provider keys, the VK_* virtual keys and BIFROST_ADMIN_PASSWORD for the app)
-# are resolved from BWS by bifrost-secrets.service into a tmpfs env file and
-# handed to the containers by name. config.json references them by name
-# (env.<VAR>), never by value, and is bind-mounted read-only from the store
-# (its store path is in the unit text, so a change restarts the app).
+# are resolved from BWS by bifrost-secrets.service into podman secrets (shell
+# driver, tmpfs) and handed to the containers as `Secret=` env targets.
+# config.json references them by name (env.<VAR>), never by value, and is
+# bind-mounted read-only from the store (its store path is in the unit text, so
+# a change restarts the app).
 #
 # SubQ (https://docs.subq.ai) is reached over its OpenAI-compatible Chat
 # Completions API as the `subq` custom provider. Only subq-savant-1.4 is wired:
@@ -81,15 +82,13 @@ _: {
       mkStack = import ../../lib/tailscale-sidecar-stack.nix { inherit lib pkgs config; };
       podman = config.virtualisation.podman.package;
 
-      # Provider keys the scope marks `required = false`: an unset one is an
-      # empty string, as compose's `${VAR}` substitution made it.
-      optionalVars = [
+      appSecrets = [
+        # Remote provider keys. Required in secretspec.toml: podman refuses an
+        # empty secret, so a missing key fails bifrost-secrets loudly (ADR 0007).
         "DEEPSEEK_API_KEY"
         "ANTHROPIC_API_KEY"
         "GEMINI_API_KEY"
         "SUBQ_API_KEY"
-      ];
-      appSecrets = optionalVars ++ [
         # Per-client virtual keys (BOX-149): one per client tool, so the log
         # view can attribute each request. Enforcement stays off (BOX-193).
         "VK_PI"
@@ -120,7 +119,6 @@ _: {
         name = "bifrost";
         scope = "bifrost";
         secretVars = [ "BIFROST_TS_AUTHKEY" ] ++ appSecrets;
-        inherit optionalVars;
         tsAuthKeyVar = "BIFROST_TS_AUTHKEY";
         tsHostname = "ai";
         # --accept-dns=false: keep podman's own resolver (aardvark) so bifrost
@@ -145,7 +143,7 @@ _: {
           TimeoutStartSec = 180;
         };
         app = {
-          secretEnv = appSecrets;
+          secrets = appSecrets;
           containerConfig = {
             Image = "docker.io/maximhq/bifrost:v2.3.0";
             Volume = [

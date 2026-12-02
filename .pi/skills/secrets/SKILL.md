@@ -78,27 +78,15 @@ secrets = ["MY_SERVICE_API_KEY"]
 
 ### 3. Consume it
 
-For a podman-compose stack (env injection, no files):
-
-```nix
-systemd.services.my-compose = {
-  # … path = [ pkgs.podman-compose pkgs.secretspec pkgs.bws ];
-  serviceConfig = {
-    User = config.my.baseUsername;
-    Environment = [
-      "SECRETSPEC_FILE=${config.my.secretspecManifest}"
-      "SECRETSPEC_PROVIDER=bws-service"
-    ];
-    LoadCredential = [ "access_token:${config.my.bwsAccessTokenFile}" ];
-    ExecStart = pkgs.writeShellScript "my-compose-start" ''
-      set -e
-      export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-      exec ${pkgs.secretspec}/bin/secretspec run -P production -S my-service -- \
-        ${pkgs.podman-compose}/bin/podman-compose -f /etc/my/compose.yml up -d
-    '';
-  };
-};
-```
+For a container stack, use `mkStack` (`lib/tailscale-sidecar-stack.nix`, ADR 0007):
+list the scope's variables in `secretVars`, the sidecar's key in `tsAuthKeyVar`
+and the app's in `app.secrets` (rename one inside the container with
+`app.secretTargets`). `<stack>-secrets.service` creates a podman secret per
+variable (shell driver, tmpfs) and the containers get `Secret=...,type=env`. Do
+not hand-roll an `EnvironmentFile` or `Environment=NAME` for a secret: that puts
+the value in `podman inspect`. Every variable a stack consumes must be
+`required = true` in secretspec.toml: podman refuses empty secrets, and the
+contract test enforces it.
 
 For a file-backed root consumer (tailscale / determinate-nixd), add it to the
 host's `host-<host>` scope and write it in `scripts/populate-host-secrets.sh`.
@@ -139,7 +127,8 @@ consuming services).
 - Never output actual secret values.
 - Never commit a secret value to git or the Nix store.
 - `secretspec run` injects values into the child process env only; prefer it over
-  `.env` files or podman-secret readback.
+  `.env` files. Containers get them as podman secrets (shell driver, tmpfs), never
+  as `Environment=`, which would show in `podman inspect`.
 - Use `required = true` in the manifest; missing values fail loudly at resolve time.
 
 ## See Also

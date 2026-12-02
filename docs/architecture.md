@@ -465,9 +465,10 @@ scripts/populate-host-secrets.sh # materializes the 2 file-backed host secrets
   `/run/secrets/tailscale-auth-key` and `/run/secrets/flakehub-token` (the only
   file-backed consumers).
 - **Container secrets** (memory, bifrost, Open WebUI): each stack is a quadlet
-  pod. A root-managed `<stack>-secrets.service` resolves the scope into a 0400
-  file on tmpfs that the rootless containers read as an `EnvironmentFile`; see
-  `lib/tailscale-sidecar-stack.nix` and ADR 0007.
+  pod. `<stack>-secrets.service` resolves the scope with `secretspec run` into
+  podman secrets (shell driver, values in a tmpfs RuntimeDirectory) that the
+  containers receive as `Secret=...,type=env`; no value in `podman inspect` or
+  podman's db. See `lib/tailscale-sidecar-stack.nix` and ADR 0007.
 
 ### Bootstrap
 
