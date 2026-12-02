@@ -61,8 +61,8 @@ decision exists to change.
 - **`secretspec` has no wrapper in a Quadlet unit.** Today `ExecStart` wraps `podman-compose`
   with `secretspec run`; a generated unit has nothing to inject into. This must be settled before
   the first *compose* stack migrates — not before the model container, which consumes no secrets.
-  Settled in [ADR 0007](./0007-tailscale-sidecar-stacks-on-quadlet.md) (a tmpfs env file written
-  by a root-managed unit), and `mirkolenz/quadlet-nix` rootless units turned out to be units of
+  Settled in [ADR 0007](./0007-tailscale-sidecar-stacks-on-quadlet.md) (podman secrets, shell driver
+  on tmpfs, created by a root-managed unit), and `mirkolenz/quadlet-nix` rootless units turned out to be units of
   the owning user's systemd *user* manager (`uid`), not system services run as that user.
 - **`docs/architecture.md` and `docs/plan.md` must be corrected.** Both describe a Quadlet
   architecture that was never built, including a `podman-base.nix` that does not exist.

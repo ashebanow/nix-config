@@ -60,7 +60,8 @@ config = lib.mkIf config.my.hasDesktop {
 ### Secrets (BWS + SecretSpec)
 
 Secrets are declared in `secretspec.toml` and resolved from BWS at runtime via
-`secretspec run`. Prefer env injection (no `.env`, no podman-secret readback);
+`secretspec run`. Prefer env injection (no `.env`); container stacks get podman
+secrets on tmpfs (`Secret=...,type=env`, ADR 0007), never `Environment=`;
 file-backed consumers (tailscale, determinate-nixd) go through
 `host-secrets-populate.service`. See `SECRET_SYNC.md`.
 

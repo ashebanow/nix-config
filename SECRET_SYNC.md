@@ -26,11 +26,11 @@ Nothing in git or the Nix store holds a secret value.
         ┌───────────────────────┼───────────────────────────────┐
         │                       │
         ▼                       ▼
-  host-secrets-populate   compose services
+  host-secrets-populate   <stack>-secrets.service
   (root, -S host then     (podman user)
-   -S dev)                secretspec run injects
-  writes 3 files:         env vars straight into
-  /run/secrets/tailscale  podman-compose (no files)
+   -S dev)                secretspec run creates
+  writes 3 files:         podman secrets (shell
+  /run/secrets/tailscale  driver, tmpfs files)
   /run/secrets/flakehub           │
   /run/secrets/linear-api-key     │
         │                         ▼
@@ -175,37 +175,41 @@ credential (or no `${CREDENTIALS_DIRECTORY}` at all, as under standalone
 credential that exists but cannot be read or is empty aborts the activation
 instead of degrading to an empty `BWS_ACCESS_TOKEN`.
 
-### Container secrets (bifrost, openwebui, memory) — no files at rest
+### Container secrets (bifrost, openwebui, memory) — podman secrets on tmpfs
 
-Before BOX-361 the podman-compose systemd services (`bifrost-compose`, `openwebui-compose`, `memory-compose`)
-ran `secretspec run -P production -S <scope> -- podman-compose
-up -d`. SecretSpec injects the scope's values straight into the process
-environment; podman-compose substitutes them into `compose.yml`. **No `.env`
-file, no podman-secret readback** — values exist only in the process env.
+All three stacks are quadlet pods, run by the `podman` user's systemd user
+manager, which has no `LoadCredential` access to the root-only BWS token. So a
+system unit per stack, `<stack>-secrets.service` (`User=podman`; the system
+manager reads the token as root and hands it over as a credential), runs
+`secretspec run -P production -S <scope> --` a script that creates one podman
+secret per variable, named `<stack>-<VAR>`, with `podman secret create --driver
+shell`, the value on stdin. The shell driver stores each value as a 0600 file
+under `/run/<stack>-secrets/data` (a 0700 tmpfs RuntimeDirectory owned by
+`podman`), so nothing is at rest and a reboot clears it. Containers declare
+`Secret=<stack>-<VAR>,type=env,target=<NAME>`; the sidecar gets only its auth
+key. A readiness marker (`/run/<stack>-secrets/ready`) is written last and the
+containers wait for it. No `.env` file, and no value in the Nix store, a unit
+file or a process argument.
 
-The periodic `memory-health-check` resolves `MNEMOSYNE_MCP_TOKEN` the same way.
+An unset optional variable (`required = false`, bifrost's provider keys) is
+created holding the literal `unset`, because podman refuses empty secrets; the
+provider then fails with an auth error instead of sending an empty key.
 
-**All three stacks are now quadlet pods, not `podman-compose`.** The
-memory (BOX-362), bifrost (BOX-363) and openwebui (BOX-364) stacks are run by the `podman` user's systemd
-user manager, which has no `LoadCredential` access to the root-only BWS token.
-So a system unit per stack, `<stack>-secrets.service` (`User=podman`; the system manager
-reads the token as root and hands it over as a credential), runs
-`secretspec run -P production -S memory --` a script that writes the scope's
-variables to `/run/memory-secrets/env` (a 0700 tmpfs RuntimeDirectory owned by
-`podman`, file mode 0400). The containers read it as a systemd `EnvironmentFile`
-and receive each variable by name only (`Environment=NAME`). No `.env` file,
-and no value in the Nix store, a unit file or a process argument.
+Where a value is visible: not in `podman inspect` or podman's `db.sql` (both
+show only the secret name); not at rest. **Residual:** while a container runs,
+podman's OCI runtime spec
+(`~/.local/share/containers/storage/overlay-containers/<id>/userdata/config.json`)
+holds its environment, secrets included, readable by `podman` and root. Quadlet
+runs containers with `--rm`, so it disappears when the container stops. The
+full table is in the ADR.
 
-**Caveat, unchanged from compose:** once a container starts, podman stores the
-environment it was given in the container's config under
-`~/.local/share/containers/` (the `podman` user's storage) and shows it in
-`podman inspect`. That is on disk, readable by `podman` and root, exactly as it
-was with podman-compose. "No secret at rest" here means no *new* copy outside
-the container's own config: the tmpfs file is the only other holder.
+The periodic `memory-health-check` resolves `MNEMOSYNE_MCP_TOKEN` with
+`secretspec run` directly (it is not a container).
 
-Re-running `memory-secrets.service` (a manual restart, or a deploy that changes
-`secretspec.toml` or the unit) restarts the memory pod so the containers pick up
-the new values; at boot it restarts nothing. See
+Re-running `<stack>-secrets.service` (a manual restart, or a deploy that changes
+`secretspec.toml` or the unit) restarts the stack's pod so the containers pick up
+the new values (the driver is read at container start); at boot it restarts
+nothing. See
 [ADR 0007](./docs/adr/0007-tailscale-sidecar-stacks-on-quadlet.md).
 
 ## Dev shell
