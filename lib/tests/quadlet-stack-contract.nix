@@ -36,6 +36,24 @@ let
         "MNEMOSYNE_MCP_TOKEN"
       ];
     }
+    {
+      name = "bifrost";
+      secrets = [
+        "BIFROST_TS_AUTHKEY"
+        "DEEPSEEK_API_KEY"
+        "ANTHROPIC_API_KEY"
+        "GEMINI_API_KEY"
+        "SUBQ_API_KEY"
+        "VK_PI"
+        "VK_HERMES"
+        "VK_ZED"
+        "VK_ZED_DELTA"
+        "VK_RAYCAST"
+        "VK_OPENWEBUI"
+        "VK_GATE"
+        "BIFROST_ADMIN_PASSWORD"
+      ];
+    }
   ];
 
   stackAssertions =
@@ -160,7 +178,74 @@ let
       (mustHave (has "Image=${build.ref}" app.text) "memory-app must reference the build unit")
     ];
 
-  assertions = lib.concatMap stackAssertions stacks ++ memoryExtra;
+  bifrostExtra =
+    let
+      pod = q.pods.bifrost;
+      ts = q.containers.bifrost-ts;
+      app = q.containers.bifrost-app;
+      vacuum = cfg.systemd.services.bifrost-vacuum;
+      # The sidecar's start script is a store path in the unit text (Volume=).
+      tsStart = builtins.readFile (
+        lib.removeSuffix ":/ts-start.sh:ro" (
+          lib.removePrefix "Volume=" (lib.findFirst (l: has ":/ts-start.sh:ro" l) "" (lines ts.text))
+        )
+      );
+      vacuumScript = builtins.readFile (
+        builtins.head (lib.splitString " " (toString vacuum.serviceConfig.ExecStart))
+      );
+      # `has` cannot take a string that carries store-path context.
+      configJson = builtins.unsafeDiscardStringContext "${../../compose/llm/bifrost-config.json}";
+      secrets = (builtins.head (builtins.filter (s: s.name == "bifrost") stacks)).secrets;
+      mustHave = ok: msg: { inherit ok msg; };
+    in
+    [
+      # BOX-140: the netns belongs to the pod now, so the bridge attaches to the
+      # POD; a sidecar-level Network= would be rejected for a pod member.
+      (mustHave (hasLine "Network=llm-internal" pod.text) "the bifrost pod must join the llm-internal bridge")
+      (mustHave (
+        !(has "Network=" ts.text)
+      ) "bifrost-ts must not set Network= (a pod member shares the pod's)")
+      # The sidecar must not let MagicDNS replace podman's resolver (aardvark
+      # resolves qwen-35b-a3b on llm-internal), and must serve the gateway port.
+      (mustHave (has "--accept-dns=false" tsStart) "bifrost-ts must run tailscale up with --accept-dns=false")
+      (mustHave (has "--hostname=ai " tsStart) "bifrost-ts must keep the `ai` tailnet hostname")
+      (mustHave (has "tailscale serve --bg http://localhost:8080" tsStart) "bifrost-ts must serve the gateway on localhost:8080")
+      (mustHave (has "Volume=bifrost_ts-state:/var/lib/tailscale" ts.text) "bifrost-ts must reuse the bifrost_ts-state volume")
+      (mustHave (has "Image=docker.io/tailscale/tailscale:v1.98.4" ts.text) "bifrost-ts image pinned to v1.98.4")
+      (mustHave (hasLine "Image=docker.io/maximhq/bifrost:v2.3.0" app.text) "bifrost-app image pinned to v2.3.0")
+      (mustHave (has "Volume=bifrost_bifrost-data:/app/data" app.text) "bifrost-app must reuse the bifrost_bifrost-data volume")
+      # config.json's store path is in the unit text, so a config change
+      # restarts the app (replaces the compose unit's restartTriggers).
+      (mustHave (has "Volume=${configJson}:/app/data/config.json:ro" app.text) "config.json must be mounted read-only from the store")
+      (mustHave (hasLine "Environment=APP_HOST=127.0.0.1" app.text) "bifrost-app must bind loopback only")
+      (mustHave (hasLine "Environment=APP_PORT=8080" app.text) "bifrost-app must listen on 8080")
+      (mustHave (
+        !(has "Environment=BIFROST_TS_AUTHKEY" app.text)
+      ) "the sidecar auth key must not reach the app")
+      (mustHave (builtins.all (v: hasLine "Environment=${v}" app.text) (
+        lib.remove "BIFROST_TS_AUTHKEY" secrets
+      )) "the app must receive every other bifrost secret by name")
+      # Maintenance: stops/starts the app through the user manager, never the
+      # deleted compose unit, and still restores ownership.
+      (mustHave (
+        !(has "bifrost-compose" vacuumScript)
+      ) "bifrost-vacuum must not reference bifrost-compose")
+      (mustHave (
+        has "systemctl --user" vacuumScript && has "bifrost-app.service" vacuumScript
+      ) "bifrost-vacuum must control bifrost-app via the user manager")
+      (mustHave (has "chown" vacuumScript) "bifrost-vacuum must restore db ownership")
+      (mustHave (has "trap" vacuumScript) "bifrost-vacuum must restart the app on any exit path")
+      (mustHave (
+        builtins.any (r: has "bifrost" r) (
+          map (f: builtins.readFile f) cfg.my.observability.rules.bifrost.files
+        )
+        && has "podman_container_state" (
+          builtins.readFile (builtins.head cfg.my.observability.rules.bifrost.files)
+        )
+      ) "bifrost rules must alert on podman_container_state")
+    ];
+
+  assertions = lib.concatMap stackAssertions stacks ++ memoryExtra ++ bifrostExtra;
   failed = builtins.filter (a: !a.ok) assertions;
 in
 if failed == [ ] then
