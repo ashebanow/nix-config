@@ -85,6 +85,16 @@ _: {
         exit 1
       '';
 
+      # SQLite runs inside memory-app, never as the host user. The database
+      # belongs to the container's user (a subuid on the host), and a host-side
+      # sqlite3 that opens it while the app is down creates -wal/-shm owned by
+      # `podman`, which the app then cannot write ("attempt to write a readonly
+      # database"). That crash-looped memory-app on 2026-12-01. The image has
+      # python3, not the sqlite3 CLI. Runs as `podman`, so XDG_RUNTIME_DIR must
+      # point at its podman.
+      inApp = "${config.virtualisation.podman.package}/bin/podman exec memory-app python3 -c";
+      userRuntimeDir = "XDG_RUNTIME_DIR=/run/user/${toString stack.uid}";
+
       # End-to-end health check script. Runs via `secretspec run -S memory`,
       # which injects MNEMOSYNE_MCP_TOKEN into the environment.
       healthCheckScript = pkgs.writeShellScript "memory-health-check" ''
@@ -102,8 +112,8 @@ _: {
         # the line number is logged — $BASH_COMMAND would carry the MCP token.
         trap 'log "FAIL: unexpected error (exit $?) at line $LINENO"' ERR
 
-        # 1. SQLite integrity
-        if [ ! -f "$DB" ] || ! sqlite3 "$DB" "PRAGMA integrity_check;" 2>/dev/null | grep -q "ok"; then
+        # 1. SQLite integrity, inside the app container (see inApp)
+        if [ ! -f "$DB" ] || ! ${inApp} "import sqlite3; print(sqlite3.connect('/data/mnemosyne.db').execute('PRAGMA integrity_check').fetchone()[0])" 2>/dev/null | grep -qx "ok"; then
           log "FAIL: SQLite integrity check failed"
           exit 1
         fi
@@ -211,7 +221,6 @@ _: {
                 pkgs.secretspec
                 pkgs.bws
                 pkgs.curl
-                pkgs.sqlite
               ];
               serviceConfig = {
                 Type = "oneshot";
@@ -219,6 +228,7 @@ _: {
                 Environment = [
                   "SECRETSPEC_FILE=${config.my.secretspecManifest}"
                   "SECRETSPEC_PROVIDER=bws-service"
+                  userRuntimeDir
                 ];
                 LoadCredential = [
                   "access_token:${config.my.bwsAccessTokenFile}"
@@ -243,12 +253,14 @@ _: {
             # ── Daily SQLite backup ───────────────────────────────────
             systemd.services.memory-backup = {
               description = "Daily Mnemosyne database backup";
-              # No ordering on the stack: the backup reads the SQLite file directly,
-              # and `.backup` is safe while the app has it open.
-              path = [ pkgs.sqlite ];
+              # Through the app container (see inApp), so it needs memory-app up. If
+              # it is down the backup fails, and the failed unit alerts, rather than
+              # opening the database as the host user. The backup file is written as
+              # the container's user into the bind-mounted backups dir (0777).
               serviceConfig = {
                 Type = "oneshot";
                 User = cfg.baseUsername;
+                Environment = [ userRuntimeDir ];
               };
               script = ''
                 set -euo pipefail
@@ -257,7 +269,7 @@ _: {
                 RETENTION_DAYS=7
 
                 if [ -f "$DB" ]; then
-                  sqlite3 "$DB" ".backup '$BACKUP'"
+                  ${inApp} "import sqlite3, sys; d = sqlite3.connect(sys.argv[1]); sqlite3.connect('/data/mnemosyne.db').backup(d); d.close()" "/data/backups/$(basename "$BACKUP")"
                   echo "Backup created: $BACKUP ($(stat -c%s "$BACKUP") bytes)"
 
                   # Rotate old backups

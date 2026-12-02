@@ -178,6 +178,28 @@ bridge that may be late, uses it, while memory's and Open WebUI's pods keep quad
   `-v`**, which would delete `<stack>_ts-state` and the app's data volume), then `systemctl --user
   restart <stack>-pod`. The `/etc/<stack>` symlinks are no longer managed and stay until removed by
   hand, after the old stack is gone.
+- **Switches and the secrets units (learned at cutover, 2026-12-01).** `switch-to-configuration`
+  stops changed system units, then restarts changed *user* units and waits for them, and only then
+  starts system units. A container whose secrets wait was an `ExecStartPre=` was retried forever by
+  `Restart=always` while its secrets unit had not been started yet, so the switch hung until the
+  secrets units were started by hand. Three changes close this:
+  - The wait is an `ExecCondition=`. On timeout the start is *skipped*, not failed, so it is not
+    retried and the switch's job completes. `RestartPreventExitStatus=` does not work here: systemd
+    applies it to the main process only, which was tested on calamansi.
+  - The secrets unit has `stopIfChanged = false` and `RuntimeDirectoryPreserve = true`. A switch
+    restarts it late instead of stopping it early, and the marker and backing files survive, so
+    containers restarted mid-switch find their secrets.
+  - When the secrets unit runs, it starts a stack whose containers are not running (`--no-block`).
+    A start that was skipped comes back that way, at boot or after a switch. A running stack is
+    still bounced onto the new values.
+- **No host-side SQLite on a container's database.** Mnemosyne's database belongs to the container's
+  user (a subuid). A host `sqlite3` that opened it while the app was down created `-wal`/`-shm` owned
+  by `podman`, and the app then crash-looped on "attempt to write a readonly database". The memory
+  health check and backup now run their SQLite step inside `memory-app` (`podman exec ... python3`).
+  This is the same trap as bifrost's `logs.db`.
+- **Built images pin every top-level package.** The `.build` unit rebuilds from scratch when the
+  Dockerfile changes. An unpinned `mcp` jumped a major version on the first quadlet build and broke
+  Mnemosyne, so the Dockerfile pins the versions the working image had.
 - Acceptance is a runtime property the contract test cannot see; the steps are in BOX-362.
 - Accepted risk from ADR 0002 stands: `quadlet-nix` is a one-maintainer module, pinned to a tag.
 

@@ -181,36 +181,54 @@ let
 
   # Re-reading secrets must reach the containers: the driver is consulted only
   # when they start. So when this unit runs again while the stack is up (a
-  # deploy, or a manual `systemctl restart`), bounce the pod. At boot the
-  # sidecar is not active yet — the containers are still waiting for the
-  # marker — so nothing is restarted. The user manager may legitimately be unreachable; failure is
-  # ignored (`-` on ExecStartPost).
+  # deploy, or a manual `systemctl restart`), bounce the pod. Otherwise start
+  # the containers: one whose start was skipped waiting for the marker
+  # (ExecCondition, below) is not retried by systemd, and this brings it back. `--no-block`,
+  # so this unit does not wait on the containers' start. The user manager may
+  # legitimately be unreachable; failure is ignored (`-` on ExecStartPost).
   bouncePod = pkgs.writeShellScript "${secretsUnit}-bounce-pod" ''
     if ${userSystemctl} is-active --quiet ${name}-ts.service; then
       exec ${userSystemctl} restart ${name}-pod.service
     fi
+    exec ${userSystemctl} start --no-block ${name}-ts.service ${name}-app.service
   '';
 
   # Containers start with the user manager (linger), which can be before the
-  # system unit above has created the secrets. Wait for the marker, bounded,
-  # rather than let `Restart=` burn through the start-limit before they exist. The
-  # wait is shorter than TimeoutStartSec so the reason is logged by this script
-  # instead of systemd reporting a bare timeout.
+  # system unit above has created the secrets. Wait for the marker, bounded.
+  # The wait is shorter than TimeoutStartSec so the reason is logged by this
+  # script instead of systemd reporting a bare timeout.
+  #
+  # It runs as ExecCondition=, not ExecStartPre=: on timeout the start is
+  # skipped, not failed, so `Restart=` does not retry it and the start job
+  # completes. Retrying is what hung a switch on 2026-12-01:
+  # switch-to-configuration starts changed user units before it starts system
+  # units, so a container waiting on a secrets unit the switch had not started
+  # yet was restarted forever, and the switch waited on it.
+  # (RestartPreventExitStatus= does not help: it ignores ExecStartPre.) The
+  # secrets unit starts the containers itself once the marker exists
+  # (bouncePod).
   secretsWaitSeconds = 120;
   waitForSecrets = pkgs.writeShellScript "${secretsUnit}-wait" ''
     for _ in $(${pkgs.coreutils}/bin/seq ${toString secretsWaitSeconds}); do
       [ -e ${readyFile} ] && exit 0
       ${pkgs.coreutils}/bin/sleep 1
     done
-    echo "ERROR: ${readyFile} not written within ${toString secretsWaitSeconds}s; check ${secretsUnit}.service" >&2
+    echo "ERROR: ${readyFile} not written within ${toString secretsWaitSeconds}s; ${secretsUnit}.service starts this container once it has run" >&2
     exit 1
   '';
 
   # The sidecar's start script lives in the store and is bind-mounted, so the
   # unit text carries its store path: editing the script restarts the unit.
   # The auth key is read from the environment by name; it is not in this text.
+  #
+  # The script is PID 1, and the kernel drops any signal PID 1 has no handler
+  # for. Without the trap, a stop (`podman restart`, `podman stop`) waited out
+  # podman's 10 s grace period and ended in SIGKILL. The trap hands the stop
+  # to tailscaled and exits once it has shut down cleanly.
   tsStart = pkgs.writeText "${name}-ts-start.sh" ''
     tailscaled --tun=tailscale0 --state=/var/lib/tailscale/tailscaled.state &
+    tsd=$!
+    trap 'kill -TERM "$tsd"; wait "$tsd"; exit 0' TERM INT
     sleep 2
     tailscale up --auth-key="$${tsAuthKeyVar}" --hostname=${tsHostname} ${
       if tsAcceptDns then "--accept-dns" else "--accept-dns=false"
@@ -221,7 +239,7 @@ let
     sleep 2
     tailscale serve reset 2>/dev/null || true
     tailscale serve --bg ${serveTarget}
-    wait
+    wait "$tsd"
   '';
 
   # Shared by both containers. `Restart=always`, not quadlet-nix's default
@@ -235,7 +253,7 @@ let
   commonContainer = {
     unitConfig = noStartLimit;
     serviceConfig = {
-      ExecStartPre = [ "${waitForSecrets}" ];
+      ExecCondition = [ "${waitForSecrets}" ];
       Restart = "always";
       TimeoutStartSec = secretsWaitSeconds + 180;
     };
@@ -351,6 +369,12 @@ in
         "user@${toString uid}.service"
       ];
       restartTriggers = [ "${../secretspec.toml}" ];
+      # A switch restarts this unit in its start phase rather than stopping it
+      # up front, and the runtime directory survives the restart. Together they
+      # keep the marker and the backing files in place while the switch
+      # restarts changed containers, which run before system units are started.
+      # The directory is tmpfs, so a reboot still clears it.
+      stopIfChanged = false;
       path = [
         pkgs.secretspec
         pkgs.bws
@@ -372,6 +396,7 @@ in
         LoadCredential = [ "access_token:${cfg.bwsAccessTokenFile}" ];
         RuntimeDirectory = secretsUnit;
         RuntimeDirectoryMode = "0700";
+        RuntimeDirectoryPreserve = true;
         ExecStart = "${pkgs.secretspec}/bin/secretspec run -P production -S ${scope} -- ${createSecrets}";
         ExecStartPost = "-${bouncePod}";
       };
