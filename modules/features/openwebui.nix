@@ -55,11 +55,13 @@ _: {
             "WEBUI_SECRET_KEY"
           ];
           containerConfig = {
-            # v0.10.2 is the release lumquat was running (the old :main image
-            # was built from that tag's commit, ecd48e2) so the cutover does
-            # not pull a newer version. Open WebUI runs database migrations on
-            # upgrade: bump deliberately, with a backup of openwebui_webui-data.
-            Image = "ghcr.io/open-webui/open-webui:v0.10.2";
+            # Pinned by digest to the image lumquat was running: the `:main`
+            # build of commit ecd48e2, the source of release v0.10.2. The
+            # v0.10.2 *tag* is a different build (9fcea9c6...), so pinning the
+            # tag would swap the image at cutover. Open WebUI runs database
+            # migrations on upgrade: bump deliberately, with a backup of
+            # openwebui_webui-data (ADR 0007, Open WebUI section).
+            Image = "ghcr.io/open-webui/open-webui@sha256:a26effeb220e132482bf7e0560b3404843e7bc40d23051144e062960df8df6b0";
             Volume = [ "openwebui_webui-data:/app/backend/data" ];
             Environment = {
               OPENAI_API_BASE_URL = "https://${gatewayHost}/v1";

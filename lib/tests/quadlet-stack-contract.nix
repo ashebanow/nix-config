@@ -330,7 +330,7 @@ let
       (mustHave (
         !(has ":main" app.text) && !(has ":latest" app.text)
       ) "the app image must be pinned, not a floating tag")
-      (mustHave (has "Image=ghcr.io/open-webui/open-webui:v" app.text) "openwebui-app must run a pinned Open WebUI release")
+      (mustHave (has "Image=ghcr.io/open-webui/open-webui@sha256:" app.text) "openwebui-app must pin the Open WebUI image by digest")
       # The container-state alerts: the stack's units are invisible to node_exporter.
       (mustHave (builtins.elem "openwebui" (builtins.attrNames cfg.my.observability.rules)) "the openwebui stack must declare its container-state alert rules")
     ];
