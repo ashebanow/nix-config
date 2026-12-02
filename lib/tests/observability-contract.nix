@@ -164,8 +164,7 @@ let
 
   # One reader for every dashboard JSON: file name in the provider directory ->
   # parsed body. (BOX-359: it used to be copied at each call site.)
-  readDashboard =
-    f: builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"));
+  readDashboard = f: builtins.fromJSON (builtins.readFile (dashboardProvider.options.path + "/${f}"));
 
   # One regex-capture helper. `regex` must hold exactly one capture group;
   # `builtins.split` interleaves the text pieces (strings) with one list per
@@ -482,7 +481,8 @@ let
   # Groups, filters or extracts by the `name` label (not `pod_name`).
   usesNameLabel =
     q:
-    builtins.match ".*[(, ]name[,) ].*" q != null || builtins.match ".*[{, ]name ?(=~|!~|!=|=).*" q != null;
+    builtins.match ".*[(, ]name[,) ].*" q != null
+    || builtins.match ".*[{, ]name ?(=~|!~|!=|=).*" q != null;
   joinsNameFromInfo = q: lib.hasInfix "group_left(name) podman_container_info" q;
   podmanNameQueries = builtins.filter (
     q: readsPodmanContainerSeries q && usesNameLabel q && !joinsNameFromInfo q
@@ -498,12 +498,11 @@ let
   # and leaves cells blank. The invariant: every target reduces to exactly the
   # join key, `max by (instance, name)`, and a field filter keeps only that key
   # and the values, so no frame can bring a stray label into the join.
-  containersTable =
-    builtins.head (
-      builtins.filter (p: p.title or "" == "Containers" && p.type == "table") (
-        flattenPanels (readDashboard "containers.json").panels
-      )
-    );
+  containersTable = builtins.head (
+    builtins.filter (p: p.title or "" == "Containers" && p.type == "table") (
+      flattenPanels (readDashboard "containers.json").panels
+    )
+  );
   containersTableJoinedTargets = builtins.filter (
     t: builtins.match "max by \\(instance, name\\) \\(.*\\)" t.expr != null
   ) containersTable.targets;
@@ -659,7 +658,6 @@ let
     p: if p.type == "text" then capturesOf "href=\"([^\"]*)\"" (p.options.content or "") else [ ]
   ) overviewPanels;
 
-
   # The detail dashboards of BOX-322's list, by the uid each one actually
   # declares in the provider directory. Node Exporter Full is the prebuilt Host
   # detail dashboard (asserted above as uid rYdddlPWk); the other four are
@@ -732,7 +730,8 @@ let
   # and no series in that state is the answer 0, not a missing metric.
   orVectorZeroOffenders = builtins.filter (
     q:
-    lib.hasInfix "or vector(0)" q.expr && builtins.match "count\\(.* == [0-9]+\\) or vector\\(0\\)" q.expr == null
+    lib.hasInfix "or vector(0)" q.expr
+    && builtins.match "count\\(.* == [0-9]+\\) or vector\\(0\\)" q.expr == null
   ) featureDashboardQueries;
 
   # llama.cpp removed `kv_cache_usage_ratio` and `kv_cache_tokens` from
@@ -921,7 +920,9 @@ let
   reportingExprs = builtins.concatMap (p: map (t: t.expr or "") (p.targets or [ ])) (
     builtins.filter (p: p.title or "" == "Reporting") overviewPanels
   );
-  expectedHostsRulesText = builtins.readFile (builtins.head (obsHelper.expectedHostsRuleset expectedHostNames).files);
+  expectedHostsRulesText = builtins.readFile (
+    builtins.head (obsHelper.expectedHostsRuleset expectedHostNames).files
+  );
 
   # BOX-351: the GPU temperature panel, by title. Every hwmon sensor is named
   # `tempN`, so a `sensor=` filter matches every chip on every host — it read a
@@ -1162,23 +1163,25 @@ let
         }
       );
     in
-    pkgs.runCommand "archive-rules-unittest" {
-      nativeBuildInputs = [
-        hostCfg.services.victoriametrics.package
-        pkgs.yq-go
-      ];
-    } ''
-      cd "$TMPDIR"
-      # The expression and labels are under test; annotations are prose that
-      # vmalert-tool would otherwise insist on matching verbatim.
-      yq 'del(.. | .annotations?)' ${archiveRulesFile} > rules.yaml
-      cp ${testFile} test.yaml
-      if vmalert-tool unittest --files test.yaml > log 2>&1; then
-        echo pass > $out
-      else
-        { echo fail; cat log; } > $out
-      fi
-    '';
+    pkgs.runCommand "archive-rules-unittest"
+      {
+        nativeBuildInputs = [
+          hostCfg.services.victoriametrics.package
+          pkgs.yq-go
+        ];
+      }
+      ''
+        cd "$TMPDIR"
+        # The expression and labels are under test; annotations are prose that
+        # vmalert-tool would otherwise insist on matching verbatim.
+        yq 'del(.. | .annotations?)' ${archiveRulesFile} > rules.yaml
+        cp ${testFile} test.yaml
+        if vmalert-tool unittest --files test.yaml > log 2>&1; then
+          echo pass > $out
+        else
+          { echo fail; cat log; } > $out
+        fi
+      '';
   archiveRuleTestResult = builtins.readFile archiveRuleTest;
 
   # ── BOX-337: the daily redacted log archive ─────────────────────────
@@ -1260,7 +1263,11 @@ let
     "feature token [REDACTED] seen"
   ];
   plantedLogLines = [
-    { _time = "@Y@T12:00:00Z"; _msg = "login ok password=hunter2-planted-A1 user=alice"; host = "lumquat"; }
+    {
+      _time = "@Y@T12:00:00Z";
+      _msg = "login ok password=hunter2-planted-A1 user=alice";
+      host = "lumquat";
+    }
     {
       _time = "@Y@T12:00:01Z";
       _msg = "GET /v1/models";
@@ -1272,25 +1279,61 @@ let
       _msg = ''client config {"api_key": "planted-json-key-77", "model": "qwen"}'';
       host = "lumquat";
     }
-    { _time = "@Y@T12:00:03Z"; _msg = "using key sk-ant-api03-PLANTEDplantedPLANTED0123 for upstream"; host = "lumquat"; }
-    { _time = "@Y@T12:00:04Z"; _msg = "clone with ghp_PLANTED0123456789abcdefABCDEF0123"; host = "calamansi"; }
-    { _time = "@Y@T12:00:05Z"; _msg = "connect postgres://app:planted-url-pass@db1:5432/app failed"; host = "calamansi"; }
+    {
+      _time = "@Y@T12:00:03Z";
+      _msg = "using key sk-ant-api03-PLANTEDplantedPLANTED0123 for upstream";
+      host = "lumquat";
+    }
+    {
+      _time = "@Y@T12:00:04Z";
+      _msg = "clone with ghp_PLANTED0123456789abcdefABCDEF0123";
+      host = "calamansi";
+    }
+    {
+      _time = "@Y@T12:00:05Z";
+      _msg = "connect postgres://app:planted-url-pass@db1:5432/app failed";
+      host = "calamansi";
+    }
     {
       _time = "@Y@T12:00:06Z";
       _msg = "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwbGFudGVkIn0.c2lnbmF0dXJlcGxhbnRlZA ok";
       host = "calamansi";
     }
-    { _time = "@Y@T12:00:07Z"; _msg = "aws AKIAPLANTED000000001 in env"; host = "calamansi"; }
-    { _time = "@Y@T12:00:08Z"; _msg = "tailscale up --authkey=tskey-auth-kPLANTED0123-PLANTEDsecret456"; host = "calamansi"; }
+    {
+      _time = "@Y@T12:00:07Z";
+      _msg = "aws AKIAPLANTED000000001 in env";
+      host = "calamansi";
+    }
+    {
+      _time = "@Y@T12:00:08Z";
+      _msg = "tailscale up --authkey=tskey-auth-kPLANTED0123-PLANTEDsecret456";
+      host = "calamansi";
+    }
     {
       _time = "@Y@T12:00:09Z";
       _msg = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAAplanted\n-----END OPENSSH PRIVATE KEY-----";
       host = "calamansi";
     }
-    { _time = "@Y@T12:00:10Z"; _msg = "feature token zz-planted-424242 seen"; host = "lumquat"; }
-    { _time = "@Y@T23:59:59Z"; _msg = "last of yesterday"; host = "lumquat"; }
-    { _time = "@B@T08:00:00Z"; _msg = "from the day before"; host = "lumquat"; }
-    { _time = "@T@T00:00:00Z"; _msg = "first of today"; host = "lumquat"; }
+    {
+      _time = "@Y@T12:00:10Z";
+      _msg = "feature token zz-planted-424242 seen";
+      host = "lumquat";
+    }
+    {
+      _time = "@Y@T23:59:59Z";
+      _msg = "last of yesterday";
+      host = "lumquat";
+    }
+    {
+      _time = "@B@T08:00:00Z";
+      _msg = "from the day before";
+      host = "lumquat";
+    }
+    {
+      _time = "@T@T00:00:00Z";
+      _msg = "first of today";
+      host = "lumquat";
+    }
   ];
   # Lines dated yesterday: all but the day-before and today lines, plus the
   # non-UTF-8 line the test script adds itself.
@@ -1458,7 +1501,6 @@ let
       "fail\nno observability-log-archive unit on calamansi, nothing to run\n"
     else
       builtins.readFile logExportTest;
-
 
   # ── Assertions ──────────────────────────────────────────────────────
   #
@@ -1654,16 +1696,21 @@ let
     }
     {
       assertion = agentHostsMissing "tcpstat" (n: n.enabledCollectors) == [ ];
-      message = "The tcpstat collector is off on agent host(s) ${toString (agentHostsMissing "tcpstat" (n: n.enabledCollectors))}. Node Exporter Full's TCP Stat panels read node_tcp_connection_states, which only tcpstat emits.";
+      message = "The tcpstat collector is off on agent host(s) ${
+        toString (agentHostsMissing "tcpstat" (n: n.enabledCollectors))
+      }. Node Exporter Full's TCP Stat panels read node_tcp_connection_states, which only tcpstat emits.";
     }
     {
       assertion = agentHostsMissing "interrupts" (n: n.enabledCollectors) == [ ];
-      message = "The interrupts collector is off on agent host(s) ${toString (agentHostsMissing "interrupts" (n: n.enabledCollectors))}. Node Exporter Full's IRQ Detail panel reads node_interrupts_total, which only interrupts emits.";
+      message = "The interrupts collector is off on agent host(s) ${
+        toString (agentHostsMissing "interrupts" (n: n.enabledCollectors))
+      }. Node Exporter Full's IRQ Detail panel reads node_interrupts_total, which only interrupts emits.";
     }
     {
-      assertion =
-        agentHostsMissing "--no-collector.interrupts.include-zeros" (n: n.extraFlags) == [ ];
-      message = "The interrupts collector keeps zero-valued per-CPU counters on agent host(s) ${toString (agentHostsMissing "--no-collector.interrupts.include-zeros" (n: n.extraFlags))}. That is ~2.8k series per host instead of ~250 (measured on lumquat and calamansi, BOX-353).";
+      assertion = agentHostsMissing "--no-collector.interrupts.include-zeros" (n: n.extraFlags) == [ ];
+      message = "The interrupts collector keeps zero-valued per-CPU counters on agent host(s) ${
+        toString (agentHostsMissing "--no-collector.interrupts.include-zeros" (n: n.extraFlags))
+      }. That is ~2.8k series per host instead of ~250 (measured on lumquat and calamansi, BOX-353).";
     }
 
     # ── BOX-334: device credentials never reach the Nix store ────────
@@ -1773,6 +1820,7 @@ let
           "generic.1.yaml"
           "lumquat-bifrost.0.yaml"
           "lumquat-llm.0.yaml"
+          "lumquat-memory.0.yaml"
         ];
       message = "calamansi's gathered rule file set changed. If a feature just added rules, name its file here so the set stays deliberate; if not, something is being gathered that should not be.";
     }
@@ -1938,7 +1986,8 @@ let
           "filterFieldsByName"
           "merge"
         ]
-        && (containersTableFieldFilter.options.include.pattern or "") == "^(instance|name|Value( #[A-Z])?)$";
+        &&
+          (containersTableFieldFilter.options.include.pattern or "") == "^(instance|name|Value( #[A-Z])?)$";
       message = "The Containers table does not filter its frames to `instance`, `name` and the values before merging. Without it the merge also keys on Time and anything else a frame carries, and the hidden-column list has to enumerate every suffixed duplicate by hand.";
     }
     {
@@ -1960,8 +2009,9 @@ let
         builtins.attrNames lumquatRulesets == [
           "bifrost"
           "llm"
+          "memory"
         ];
-      message = "lumquat's rulesets are not exactly `bifrost` (BOX-332) and `llm` (BOX-331). BOX-331's container and llama.cpp rules belong to modules/features/llm.nix, guarded by its own flag.";
+      message = "lumquat's rulesets are not exactly `bifrost` (BOX-332), `llm` (BOX-331) and `memory` (BOX-362). BOX-331's container and llama.cpp rules belong to modules/features/llm.nix, guarded by its own flag.";
     }
     {
       assertion = lumquatRulesets.llm.type == "metrics";
@@ -2037,7 +2087,9 @@ let
     {
       # The walk must actually find queries, or the two checks below pass
       # vacuously on an empty list.
-      assertion = builtins.any (q: lib.hasInfix "llamacpp:requests_deferred" q.expr) featureDashboardQueries;
+      assertion = builtins.any (
+        q: lib.hasInfix "llamacpp:requests_deferred" q.expr
+      ) featureDashboardQueries;
       message = "The BOX-352 dashboard query walk found no llamacpp:requests_deferred expression, so it is not reading the dashboards and the or-vector(0) and kv_cache gates below are vacuous.";
     }
     {
@@ -2345,13 +2397,16 @@ let
       message = "The Overview has a link that is not a root-relative `/d/<uid>` path. An absolute one would bake the tailnet hostname into a repo file that is deliberately free of hostnames.";
     }
     {
-      assertion = lib.all (uid: lib.hasPrefix "/d/" uid) overviewLinks && builtins.length overviewLinks >= 8;
+      assertion =
+        lib.all (uid: lib.hasPrefix "/d/" uid) overviewLinks && builtins.length overviewLinks >= 8;
       message = "The Overview has fewer than eight drill-down links, so one of the four v1 detail dashboards or the three stack dashboards is unreachable from the home screen.";
     }
 
     # Datasource bindings: the variable, never the literal UID.
     {
-      assertion = builtins.elem "ds_prometheus" (map (v: v.name) (overviewDashboard.templating.list or [ ]));
+      assertion = builtins.elem "ds_prometheus" (
+        map (v: v.name) (overviewDashboard.templating.list or [ ])
+      );
       message = "The Overview has no `ds_prometheus` templating variable. Every panel must bind through it, exactly as Node Exporter Full does, or the dashboard needs rewriting whenever the datasource UID changes.";
     }
     {
@@ -2372,9 +2427,7 @@ let
       # Without this the check above passes vacuously if the gather ever drops
       # the files it walks.
       assertion = lib.all (f: builtins.elem f ownDashboardFiles) expectedOwnDashboardFiles;
-      message = "The walk over our own dashboards is missing ${
-        lib.concatStringsSep ", " (lib.subtractLists ownDashboardFiles expectedOwnDashboardFiles)
-      } (expected: ${lib.concatStringsSep ", " expectedOwnDashboardFiles}), so the undefined-variable and other per-dashboard checks are not looking at it.";
+      message = "The walk over our own dashboards is missing ${lib.concatStringsSep ", " (lib.subtractLists ownDashboardFiles expectedOwnDashboardFiles)} (expected: ${lib.concatStringsSep ", " expectedOwnDashboardFiles}), so the undefined-variable and other per-dashboard checks are not looking at it.";
     }
 
     # The narrow grid, numerically. This is the closest a Nix eval can get to
@@ -2436,7 +2489,8 @@ let
       assertion =
         expectedHostNames != [ ]
         && lib.all (
-          h: lib.hasInfix ''"record":"${obsHelper.expectedHostMetric}"'' expectedHostsRulesText
+          h:
+          lib.hasInfix ''"record":"${obsHelper.expectedHostMetric}"'' expectedHostsRulesText
           && lib.hasInfix ''"host":"${h}"'' expectedHostsRulesText
         ) expectedHostNames
         && lib.hasInfix "HostNotReporting" expectedHostsRulesText
@@ -2700,10 +2754,17 @@ let
     # reboot in between cannot leave a stale handle. It acts in PID 1's mount
     # namespace (obs.archiveUnmount): from the unit's own it unmounts only a copy.
     {
-      assertion = lib.all (svc: (svc.serviceConfig.ExecStopPost or null) == "+${obsHelper.archiveUnmount flake.nixosConfigurations.calamansi.pkgs}") [
-        backupService
-        logArchiveService
-      ];
+      assertion =
+        lib.all
+          (
+            svc:
+            (svc.serviceConfig.ExecStopPost or null)
+            == "+${obsHelper.archiveUnmount flake.nixosConfigurations.calamansi.pkgs}"
+          )
+          [
+            backupService
+            logArchiveService
+          ];
       message = "An archive job does not unmount the share when it stops (ExecStopPost = \"+<obs.archiveUnmount>\"). Without it the share stays mounted indefinitely: the idle timeout does not work on this host.";
     }
     {
@@ -2714,7 +2775,9 @@ let
       message = "node_exporter's filesystem collector does not exclude ${archivePath}. Its per-scrape statfs would re-mount the share after every job's unmount.";
     }
     {
-      assertion = !(archiveOffCfg.fileSystems ? ${archivePath}) && !(archiveOffCfg.systemd.services ? observability-metrics-backup);
+      assertion =
+        !(archiveOffCfg.fileSystems ? ${archivePath})
+        && !(archiveOffCfg.systemd.services ? observability-metrics-backup);
       message = "With my.observabilityArchive off, the archive mount or the backup unit still exists. The flag must own both.";
     }
     {
@@ -2748,8 +2811,7 @@ let
       message = "The backup service is wanted by multi-user.target, so every boot and every switch would start a full-store backup. The timer is the only thing that starts it.";
     }
     {
-      assertion =
-        (backupTimer.OnCalendar or null) != null && (backupTimer.Persistent or false);
+      assertion = (backupTimer.OnCalendar or null) != null && (backupTimer.Persistent or false);
       message = "The backup timer has no OnCalendar schedule with Persistent=true. Without Persistent, a calamansi that was off at backup time skips the week.";
     }
 
@@ -2764,7 +2826,9 @@ let
     {
       assertion =
         backupService ? serviceConfig.ExecStartPost
-        && lib.hasInfix (obsHelper.archiveStampFile "metrics") (builtins.readFile backupService.serviceConfig.ExecStartPost);
+        && lib.hasInfix (obsHelper.archiveStampFile "metrics") (
+          builtins.readFile backupService.serviceConfig.ExecStartPost
+        );
       message = "The backup does not record its success in obs.archiveStampFile \"metrics\", the file the freshness check reads. The stamp would never move and the alert would fire forever.";
     }
 
@@ -2812,9 +2876,7 @@ let
       message = "The log export must require and follow victorialogs.service, and must run only from its timer (not at every boot/switch).";
     }
     {
-      assertion =
-        (logArchiveTimer.Persistent or false)
-        && (logArchiveTimer.OnCalendar or null) != null;
+      assertion = (logArchiveTimer.Persistent or false) && (logArchiveTimer.OnCalendar or null) != null;
       message = "The log export timer has no OnCalendar schedule or is not Persistent. A day missed while calamansi was off would never be caught up at boot.";
     }
     {
