@@ -49,9 +49,13 @@
 #                  (openwebui: OPENAI_API_KEY from VK_OPENWEBUI). NAME may then
 #                  appear in app.secretEnv. Optional.
 #   podConfig      extra [Pod] keys (e.g. `Network=` — a pod member cannot set its own)
-#   podUnitConfig  extra [Unit] keys for the pod unit (e.g. StartLimitIntervalSec)
+#   podUnitConfig  extra [Unit] keys for the pod unit
 #   podServiceConfig  extra [Service] keys for the pod unit (e.g. a bounded
 #                  ExecStartPre waiting for something the pod's Network= needs)
+#   podRetry       true makes a failed pod start retry: no start-limit window,
+#                  Restart=on-failure, RestartSec=10s. Off by default, so a
+#                  stack's pod renders as quadlet generates it; for a pod
+#                  whose start can fail while something it waits on is late.
 #   optionalVars   subset of secretVars that may be unset in the scope
 #                  (`required = false` in secretspec.toml); written as empty
 #                  strings, as compose's `${VAR}` substitution did
@@ -77,6 +81,7 @@
   podConfig ? { },
   podUnitConfig ? { },
   podServiceConfig ? { },
+  podRetry ? false,
   optionalVars ? [ ],
   tsAcceptDns ? true,
   secretAliases ? { },
@@ -90,6 +95,12 @@ let
   uid = config.users.users.${user}.uid;
   quadlet = config.virtualisation.quadlet;
   podUnit = quadlet.pods.${name};
+
+  # One binding for the "keep retrying, never give up" start-limit setting that
+  # the pod (opt-in) and both containers share.
+  noStartLimit = {
+    StartLimitIntervalSec = 0;
+  };
 
   secretsUnit = "${name}-secrets";
   envDir = "/run/${secretsUnit}";
@@ -192,7 +203,7 @@ let
   # instead of landing in `failed` after three attempts. Crash loops are still
   # alerted on (ContainerCrashLooping).
   commonContainer = {
-    unitConfig.StartLimitIntervalSec = 0;
+    unitConfig = noStartLimit;
     serviceConfig = {
       EnvironmentFile = "-${envFile}";
       ExecStartPre = [ "${waitForSecrets}" ];
@@ -240,8 +251,13 @@ in
           PodName = name;
         }
         // podConfig;
-        unitConfig = podUnitConfig;
-        serviceConfig = podServiceConfig;
+        unitConfig = lib.optionalAttrs podRetry noStartLimit // podUnitConfig;
+        serviceConfig =
+          lib.optionalAttrs podRetry {
+            Restart = "on-failure";
+            RestartSec = "10s";
+          }
+          // podServiceConfig;
       };
 
       builds = lib.mapAttrs (_: buildConfig: { inherit uid buildConfig; }) builds;

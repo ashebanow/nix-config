@@ -38,6 +38,8 @@ let
     }
     {
       name = "bifrost";
+      # Its pod waits for the llm-internal bridge, so a failed start retries.
+      podRetry = true;
       secrets = [
         "BIFROST_TS_AUTHKEY"
         "DEEPSEEK_API_KEY"
@@ -136,6 +138,20 @@ let
         hasLine "TimeoutStartSec=300" ts.text && hasLine "TimeoutStartSec=300" app.text
       ) "containers must set an explicit TimeoutStartSec above the 120s secrets wait")
       (mustHave (hasLine "StartLimitIntervalSec=0" ts.text) "a stack waiting on late secrets must keep retrying, not hit the start limit")
+      # Pod retry is opt-in: only a pod that waits on something retries (no
+      # start-limit window, 10 s). The others keep quadlet-nix's own pod
+      # defaults (RestartSec=5, a 600 s start-limit window), unchanged.
+      (mustHave
+        (
+          if s.podRetry or false then
+            hasLine "RestartSec=10s" pod.text && hasLine "StartLimitIntervalSec=0" pod.text
+          else
+            hasLine "RestartSec=5" pod.text && hasLine "StartLimitIntervalSec=600" pod.text
+        )
+        "${s.name}: the pod's retry policy must be ${
+          if s.podRetry or false then "the opt-in one" else "quadlet-nix's default"
+        }"
+      )
       (mustHave (!(has ":latest" ts.text)) "the sidecar image must be pinned, not :latest")
       # The old compose unit and its symlinks are gone.
       (mustHave (
@@ -231,6 +247,9 @@ let
       # against, so the pod waits (bounded) for it and keeps retrying.
       (mustHave (has "bifrost-wait-for-llm-internal" pod.text) "the bifrost pod must wait for the llm-internal network")
       (mustHave (hasLine "StartLimitIntervalSec=0" pod.text) "the bifrost pod must keep retrying, not hit the start limit")
+      (mustHave (
+        hasLine "Restart=on-failure" pod.text && hasLine "RestartSec=10s" pod.text
+      ) "the bifrost pod must retry a failed start")
       (mustHave (
         !(has "Network=" ts.text)
       ) "bifrost-ts must not set Network= (a pod member shares the pod's)")

@@ -138,13 +138,12 @@ _: {
         # `qwen-35b-a3b`. Outbound internet (provider APIs) is NAT'd by the
         # bridge, so no second network is needed.
         podConfig.Network = "llm-internal";
-        # Like the containers: keep retrying while the bridge or secrets are late.
-        podUnitConfig.StartLimitIntervalSec = 0;
+        # Like the containers: keep retrying while the bridge or secrets are
+        # late. The wait for the bridge is bifrost's own.
+        podRetry = true;
         podServiceConfig = {
           ExecStartPre = [ "${waitForNetwork}" ];
           TimeoutStartSec = 180;
-          Restart = "on-failure";
-          RestartSec = "10s";
         };
         app = {
           secretEnv = appSecrets;
