@@ -220,8 +220,15 @@ let
   # The sidecar's start script lives in the store and is bind-mounted, so the
   # unit text carries its store path: editing the script restarts the unit.
   # The auth key is read from the environment by name; it is not in this text.
+  #
+  # The script is PID 1, and the kernel drops any signal PID 1 has no handler
+  # for. Without the trap, a stop (`podman restart`, `podman stop`) waited out
+  # podman's 10 s grace period and ended in SIGKILL. The trap hands the stop
+  # to tailscaled and exits once it has shut down cleanly.
   tsStart = pkgs.writeText "${name}-ts-start.sh" ''
     tailscaled --tun=tailscale0 --state=/var/lib/tailscale/tailscaled.state &
+    tsd=$!
+    trap 'kill -TERM "$tsd"; wait "$tsd"; exit 0' TERM INT
     sleep 2
     tailscale up --auth-key="$${tsAuthKeyVar}" --hostname=${tsHostname} ${
       if tsAcceptDns then "--accept-dns" else "--accept-dns=false"
@@ -232,7 +239,7 @@ let
     sleep 2
     tailscale serve reset 2>/dev/null || true
     tailscale serve --bg ${serveTarget}
-    wait
+    wait "$tsd"
   '';
 
   # Shared by both containers. `Restart=always`, not quadlet-nix's default

@@ -234,6 +234,18 @@ let
       (mustHave (
         hasLine "Restart=always" ts.text && hasLine "Restart=always" app.text
       ) "containers must be Restart=always")
+      # The sidecar's start script is PID 1: without a TERM trap a stop waits
+      # out podman's grace period and ends in SIGKILL.
+      (mustHave (
+        let
+          script = builtins.readFile (
+            lib.removeSuffix ":/ts-start.sh:ro" (
+              lib.removePrefix "Volume=" (lib.findFirst (l: has ":/ts-start.sh:ro" l) "" (lines ts.text))
+            )
+          );
+        in
+        has "trap 'kill -TERM \"$tsd\"" script && has "wait \"$tsd\"" script
+      ) "${s.name}-ts start script must forward SIGTERM to tailscaled")
       # The wait for the secrets file is bounded and shorter than the start
       # timeout. It is an ExecCondition, so a timeout skips the start instead of
       # failing it: a failed ExecStartPre is retried by Restart=always forever,
