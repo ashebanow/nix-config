@@ -1,0 +1,53 @@
+# Is the memory stack's pod actually running? (BOX-362, parent BOX-361)
+#
+# The stack is rootless quadlet units in the `podman` user's systemd manager
+# (docs/adr/0007). node_exporter's systemd collector reads only the *system*
+# manager, so the generic SystemdUnitFailed rule cannot see memory-ts.service or
+# memory-app.service fail. These rules close that gap from the other side: the
+# podman exporter (job="podman", scraped from the same user's socket) reports
+# every container, and `podman_container_state == 2` is running (the encoding is
+# in llm.rules.yaml).
+#
+# Container names are pinned in the quadlet units (`ContainerName=`), so they
+# match the old compose names and these selectors are stable. The pod's infra
+# container (memory-infra) is deliberately not selected: it only holds the
+# network namespace, and either app container failing is the visible symptom.
+#
+# This is a fast signal. The end-to-end answer ("does the tailnet endpoint
+# answer a real MCP round-trip") is the memory-health-check timer, a *system*
+# unit, which the generic SystemdUnitFailed rule does see.
+#
+# Rule files are gathered by the observability host at build time, so a change
+# here means redeploying calamansi.
+groups:
+  - name: memory-stack
+    interval: 1m
+    rules:
+      # A stack container that exists but is not running: exited, stopped, or
+      # stuck. 5 minutes rides out a normal restart (systemd's RestartSec is 5 s,
+      # tailscale up takes a few more) without paging for it.
+      - alert: MemoryStackContainerNotRunning
+        expr: |
+          max by (instance, name) (
+            podman_container_state{job="podman",name=~"memory-ts|memory-app"}
+          ) != 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.name }} on {{ $labels.instance }} is not running'
+          description: 'Container {{ $labels.name }} has not been running for 5 minutes. It belongs to the memory pod, run by user units: check `systemctl --user -M podman@ status {{ $labels.name }}` and `journalctl --user-unit {{ $labels.name }}` on {{ $labels.instance }}.'
+
+      # A stack container that does not exist at all: the units never started,
+      # or something removed them. `!= 2` above is silent about a missing series.
+      - alert: MemoryStackContainerMissing
+        expr: |
+          count by (instance) (
+            podman_container_state{job="podman",name=~"memory-ts|memory-app"}
+          ) < 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }} is missing a memory stack container'
+          description: 'Fewer than two of memory-ts and memory-app exist on {{ $labels.instance }} for 5 minutes. The units may have failed to start: check `systemctl --user -M podman@ status memory-pod memory-ts memory-app`.'
