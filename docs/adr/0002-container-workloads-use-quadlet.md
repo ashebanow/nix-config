@@ -43,8 +43,9 @@ parse, so an invalid unit silently does not exist — a bad failure mode on a ho
 switches are scripted (`just switch` → `nh os switch`) rather than watched. And its rootless
 support requires Home Manager; the
 in-system-systemd mode it would need here is self-labelled "not officially supported by Podman".
-The model container already runs rootless Podman as a non-root user from a *system* service,
-which is exactly the shape `mirkolenz/quadlet-nix` supports natively.
+The model container already runs rootless Podman as a non-root user, which is a shape
+`mirkolenz/quadlet-nix` supports natively, with no Home Manager (as units of that user's systemd
+user manager, selected by `uid`; see ADR 0007).
 
 **Leave the containers on compose and `oci-containers`.** Rejected: that is the condition this
 decision exists to change.
@@ -60,6 +61,9 @@ decision exists to change.
 - **`secretspec` has no wrapper in a Quadlet unit.** Today `ExecStart` wraps `podman-compose`
   with `secretspec run`; a generated unit has nothing to inject into. This must be settled before
   the first *compose* stack migrates — not before the model container, which consumes no secrets.
+  Settled in [ADR 0007](./0007-tailscale-sidecar-stacks-on-quadlet.md) (a tmpfs env file written
+  by a root-managed unit), and `mirkolenz/quadlet-nix` rootless units turned out to be units of
+  the owning user's systemd *user* manager (`uid`), not system services run as that user.
 - **`docs/architecture.md` and `docs/plan.md` must be corrected.** Both describe a Quadlet
   architecture that was never built, including a `podman-base.nix` that does not exist.
 - **The `podman-network-llm-internal` oneshot disappears**, replaced by a declaratively managed

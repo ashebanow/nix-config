@@ -61,7 +61,7 @@ Tailscale auth key is issued per node, so the host scope is per node
 | `host-yuzu` | `YUZU_TAILSCALE_AUTH_KEY`, `FLAKEHUB_TOKEN`, `CACHIX_AUTH_TOKEN` | `host-secrets-populate.service` (root) — root-only files |
 | `dev` | `LINEAR_API_KEY`, `VK_PI`, `VK_HERMES`, `VK_GATE`, `BIFROST_ADMIN_PASSWORD` | `host-secrets-populate.service` (root) — files readable by the operator user; see [ADR 0001](./docs/adr/0001-operator-tool-secrets-via-run-secrets.md) |
 | `openwebui` | `OPENWEBUI_TS_AUTHKEY`, `WEBUI_SECRET_KEY` | `openwebui-compose.service` |
-| `memory` | `MEMORY_TS_AUTHKEY`, `MNEMOSYNE_MCP_TOKEN` | `memory-compose.service`, `memory-health-check.service` |
+| `memory` | `MEMORY_TS_AUTHKEY`, `MNEMOSYNE_MCP_TOKEN` | `memory-secrets.service` (feeds the `memory` quadlet pod), `memory-health-check.service` |
 | `bifrost` | `BIFROST_TS_AUTHKEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `SUBQ_API_KEY`, `BIFROST_ADMIN_PASSWORD`, `VK_*` | `bifrost-compose.service` |
 | `unifi-snmp` | `UNIFI_SNMP_USER`, `UNIFI_SNMP_PASSWORD` | SNMP collector on the observability host (resolved by hand for now) |
 | `alerting` | `PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY`, `HEALTHCHECKS_PING_URL` | Alertmanager on the observability host (BOX-329); accounts and values are set up by hand — see [`docs/runbooks/alerting-accounts.md`](./docs/runbooks/alerting-accounts.md) |
@@ -175,15 +175,38 @@ credential (or no `${CREDENTIALS_DIRECTORY}` at all, as under standalone
 credential that exists but cannot be read or is empty aborts the activation
 instead of degrading to an empty `BWS_ACCESS_TOKEN`.
 
-### Container secrets (bifrost, openwebui, memory) — no files
+### Container secrets (bifrost, openwebui, memory) — no files at rest
 
-The podman-compose systemd services (`bifrost-compose`, `openwebui-compose`,
-`memory-compose`) run `secretspec run -P production -S <scope> -- podman-compose
+The podman-compose systemd services (`bifrost-compose`, `openwebui-compose`)
+run `secretspec run -P production -S <scope> -- podman-compose
 up -d`. SecretSpec injects the scope's values straight into the process
 environment; podman-compose substitutes them into `compose.yml`. **No `.env`
 file, no podman-secret readback** — values exist only in the process env.
 
 The periodic `memory-health-check` resolves `MNEMOSYNE_MCP_TOKEN` the same way.
+
+**Migrated stacks differ in one respect: they are not `podman-compose`.** The
+memory stack (BOX-362) is a quadlet pod run by the `podman` user's systemd
+user manager, which has no `LoadCredential` access to the root-only BWS token.
+So a system unit, `memory-secrets.service` (`User=podman`; the system manager
+reads the token as root and hands it over as a credential), runs
+`secretspec run -P production -S memory --` a script that writes the scope's
+variables to `/run/memory-secrets/env` (a 0700 tmpfs RuntimeDirectory owned by
+`podman`, file mode 0400). The containers read it as a systemd `EnvironmentFile`
+and receive each variable by name only (`Environment=NAME`). No `.env` file,
+and no value in the Nix store, a unit file or a process argument.
+
+**Caveat, unchanged from compose:** once a container starts, podman stores the
+environment it was given in the container's config under
+`~/.local/share/containers/` (the `podman` user's storage) and shows it in
+`podman inspect`. That is on disk, readable by `podman` and root, exactly as it
+was with podman-compose. "No secret at rest" here means no *new* copy outside
+the container's own config: the tmpfs file is the only other holder.
+
+Re-running `memory-secrets.service` (a manual restart, or a deploy that changes
+`secretspec.toml` or the unit) restarts the memory pod so the containers pick up
+the new values; at boot it restarts nothing. See
+[ADR 0007](./docs/adr/0007-tailscale-sidecar-stacks-on-quadlet.md).
 
 ## Dev shell
 

@@ -39,7 +39,7 @@ Each consumer resolves only its own scope:
 | `host-<host>` | `host-secrets-populate.service` (tailscale node key + flakehub) |
 | `bifrost` | `bifrost-compose.service` |
 | `openwebui` | `openwebui-compose.service` |
-| `memory` | `memory-compose.service`, `memory-health-check.service` |
+| `memory` | `memory-secrets.service` (feeds the `memory` quadlet pod), `memory-health-check.service` |
 | `alerting` | Alertmanager on the observability host (BOX-329) — human-only setup, see [`docs/runbooks/alerting-accounts.md`](../../../docs/runbooks/alerting-accounts.md) |
 
 ## Step-by-Step: Adding a New Secret

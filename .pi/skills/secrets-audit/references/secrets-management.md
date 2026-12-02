@@ -55,7 +55,7 @@ secrets = ["LUMQUAT_TAILSCALE_AUTH_KEY", "FLAKEHUB_TOKEN", "CACHIX_AUTH_TOKEN"]
 | `host-<host>` | `host-secrets-populate.service` |
 | `bifrost` | `bifrost-compose.service` |
 | `openwebui` | `openwebui-compose.service` |
-| `memory` | `memory-compose.service`, `memory-health-check.service` |
+| `memory` | `memory-secrets.service` (feeds the `memory` quadlet pod), `memory-health-check.service` |
 
 ## Security Notes
 

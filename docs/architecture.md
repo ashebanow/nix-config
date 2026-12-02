@@ -463,9 +463,13 @@ scripts/populate-host-secrets.sh # materializes the 2 file-backed host secrets
   the per-node `host-<host>` scope against the `production` profile and writes
   `/run/secrets/tailscale-auth-key` and `/run/secrets/flakehub-token` (the only
   file-backed consumers).
-- **Container secrets** (bifrost, openwebui, memory): the compose systemd
+- **Container secrets** (bifrost, openwebui): the compose systemd
   services run `secretspec run -P production -S <scope> -- podman-compose up -d`,
   injecting values straight into the process env (no `.env`).
+- **Memory stack** (and bifrost/openwebui once they migrate): a quadlet pod. A
+  root-managed `<stack>-secrets.service` resolves the scope into a 0400 file on
+  tmpfs that the rootless containers read as an `EnvironmentFile`; see
+  `lib/tailscale-sidecar-stack.nix` and ADR 0007.
 
 ### Bootstrap
 
