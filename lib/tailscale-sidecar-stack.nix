@@ -42,6 +42,10 @@
 #   app            { containerConfig, serviceConfig?, unitConfig?, secretEnv? }
 #                  passed to the app container; `secretEnv` is the subset of
 #                  secretVars the app receives
+#   secretAliases  { <NAME> = "<VAR>"; } extra env file entries: NAME gets VAR's
+#                  value, for an app that reads a secret under another name
+#                  (openwebui: OPENAI_API_KEY from VK_OPENWEBUI). NAME may then
+#                  appear in app.secretEnv. Optional.
 #   podConfig      extra [Pod] keys (e.g. `Network=` — a pod member cannot set its own)
 #   podUnitConfig  extra [Unit] keys for the pod unit (e.g. StartLimitIntervalSec)
 #   podServiceConfig  extra [Service] keys for the pod unit (e.g. a bounded
@@ -73,6 +77,7 @@
   podServiceConfig ? { },
   optionalVars ? [ ],
   tsAcceptDns ? true,
+  secretAliases ? { },
   # Image builds the stack needs: { <name> = <buildConfig>; }. They are owned by
   # the same uid as the stack, so the uid is looked up once, here.
   builds ? { },
@@ -108,6 +113,14 @@ let
       val="''${val//\"/\\\"}"
       printf '%s="%s"\n' "$var" "$val" >> "$tmp"
     done
+    ${lib.concatStrings (
+      lib.mapAttrsToList (alias: source: ''
+        val="''${${source}}"
+        val="''${val//\\/\\\\}"
+        val="''${val//\"/\\\"}"
+        printf '%s="%s"\n' ${lib.escapeShellArg alias} "$val" >> "$tmp"
+      '') secretAliases
+    )}
     mv "$tmp" "$RUNTIME_DIRECTORY/env"
   '';
 
@@ -191,8 +204,14 @@ in
         message = "quadlet stack ${name}: tsAuthKeyVar ${tsAuthKeyVar} must be one of secretVars";
       }
       {
-        assertion = builtins.all (v: builtins.elem v secretVars) (app.secretEnv or [ ]);
-        message = "quadlet stack ${name}: app.secretEnv must be a subset of secretVars";
+        assertion = builtins.all (v: builtins.elem v (secretVars ++ builtins.attrNames secretAliases)) (
+          app.secretEnv or [ ]
+        );
+        message = "quadlet stack ${name}: app.secretEnv must be a subset of secretVars (and secretAliases)";
+      }
+      {
+        assertion = builtins.all (v: builtins.elem v secretVars) (builtins.attrValues secretAliases);
+        message = "quadlet stack ${name}: every secretAliases source must be one of secretVars";
       }
       {
         assertion = builtins.all (v: builtins.elem v secretVars) optionalVars;
