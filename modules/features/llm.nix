@@ -25,98 +25,6 @@ _: {
       hfCacheDir = "${modelsDir}/huggingface-cache";
       modelsLib = import ../../lib/models.nix { inherit lib; };
 
-      mkStack = import ../../lib/tailscale-sidecar-stack.nix { inherit lib pkgs config; };
-
-      # Open WebUI behind its own tailnet node (BOX-364, docs/adr/0007).
-      openwebuiStack = mkStack {
-        name = "openwebui";
-        scope = "openwebui";
-        secretVars = [
-          "OPENWEBUI_TS_AUTHKEY"
-          "VK_OPENWEBUI"
-          "WEBUI_SECRET_KEY"
-        ];
-        tsAuthKeyVar = "OPENWEBUI_TS_AUTHKEY";
-        tsHostname = "openwebui";
-        # `<compose project>_<volume>`: the volume podman-compose created. It
-        # holds the tailnet identity; renaming it re-registers the node.
-        tsStateVolume = "openwebui_ts-state";
-        serveTarget = "http://localhost:8080";
-        # Open WebUI sends VK_OPENWEBUI as the bearer key (BOX-199, parent
-        # BOX-149): the gateway records it as `virtual_key_name: openwebui`.
-        # It is an attribution label, not authorization (BOX-193 owns that).
-        secretAliases.OPENAI_API_KEY = "VK_OPENWEBUI";
-        # The app reaches bifrost at its tailnet URL, through the sidecar node.
-        # MagicDNS does not resolve in the shared netns: with `--accept-dns`
-        # set and `tailscale dns status` reporting MagicDNS on, /etc/resolv.conf
-        # keeps pointing at podman's aardvark resolver, which knows nothing
-        # about .ts.net, and tailscale's own 100.100.100.100 SERVFAILs from
-        # here. So `ai.fluffy-walleye.ts.net` was NXDOMAIN and every chat failed
-        # with "Server Connection Error" (BOX-140's neighbour). This stack is the
-        # only one that looks up a *different* tailnet node, which is why it went
-        # unnoticed. The gateway node's tailnet address is pinned in the shared
-        # /etc/hosts instead; tailnet IPs persist per node, so this is not
-        # churn, and if `ai` is ever re-keyed, update it here (the failure is a
-        # hard connection error, not a silent one). On the POD, not a container:
-        # podman rejects add-host on a container that joins another's netns.
-        podConfig.AddHost = "ai.fluffy-walleye.ts.net:100.106.204.40";
-        app = {
-          secretEnv = [
-            "OPENAI_API_KEY"
-            "WEBUI_SECRET_KEY"
-          ];
-          containerConfig = {
-            # v0.10.2 is the release lumquat was running (the old :main image
-            # was built from that tag's commit, ecd48e2) so the cutover does
-            # not pull a newer version. Open WebUI runs database migrations on
-            # upgrade: bump deliberately, with a backup of openwebui_webui-data.
-            Image = "ghcr.io/open-webui/open-webui:v0.10.2";
-            Volume = [ "openwebui_webui-data:/app/backend/data" ];
-            Environment = {
-              OPENAI_API_BASE_URL = "https://ai.fluffy-walleye.ts.net/v1";
-              # Curated model list for connection 0. bifrost's /v1/models
-              # enumerates only its native providers, never the local qwen custom
-              # provider, so model_ids names every model explicitly; the remote
-              # entries match what bifrost-config.json actually serves (no
-              # minimax — BOX-156 dropped it).
-              #
-              # These vars seed a FRESH database only: Open WebUI persists
-              # connections in its `config` table (ENABLE_PERSISTENT_CONFIG=true),
-              # so an existing install keeps whatever the UI saved. Changing this
-              # list for a live instance means editing the connection in the UI
-              # or clearing the `openai.*` config rows.
-              OPENAI_API_CONFIGS = builtins.toJSON {
-                "0" = {
-                  enable = true;
-                  prefix_id = "";
-                  tags = [ ];
-                  model_ids = [
-                    "qwen-latest"
-                    "deepseek/deepseek-v4-pro"
-                    "deepseek/deepseek-v4-flash"
-                    "deepseek/deepseek-flash"
-                    "anthropic/claude-sonnet-5"
-                    "anthropic/claude-opus-5"
-                    "anthropic/claude-fable-5-1"
-                    "anthropic/claude-mythos-5"
-                    "anthropic/claude-mythos-5-1"
-                    "anthropic/claude-haiku-5-5"
-                    "anthropic/claude-sonnet-5-5"
-                    "anthropic/claude-opus-5-5"
-                    "gemini/gemini-3.8-flash"
-                    "gemini/gemini-3.7-flash"
-                    "gemini/gemini-3.6-flash"
-                    "gemini/gemini-3.5-flash-lite"
-                    "gemini/gemini-nano-banana-2.1"
-                    "gemini/gemini-3-pro-image"
-                  ];
-                };
-              };
-            };
-          };
-        };
-      };
-
       # Shared container options for all LLM containers
       baseOptions = [
         "--device"
@@ -413,23 +321,6 @@ _: {
               };
             };
           }
-          # ── Open WebUI: a quadlet pod (docs/adr/0007, BOX-364) ──────
-          # Served at https://openwebui.fluffy-walleye.ts.net; talks to the bifrost
-          # gateway (my.bifrostServe, modules/features/bifrost.nix) for every model.
-          (lib.mkIf cfg.llmServe (
-            lib.mkMerge [
-              openwebuiStack.config
-              {
-                # The stack's units are in the podman *user* manager, which
-                # node_exporter's systemd collector cannot see, so liveness is
-                # alerted from the podman exporter (openwebui.rules.yaml).
-                my.observability.rules.openwebui = {
-                  files = [ ./openwebui.rules.yaml ];
-                  type = "metrics";
-                };
-              }
-            ]
-          ))
         ]
       );
     };
