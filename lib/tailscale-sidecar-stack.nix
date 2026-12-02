@@ -42,7 +42,14 @@
 #   app            { containerConfig, serviceConfig?, unitConfig?, secretEnv? }
 #                  passed to the app container; `secretEnv` is the subset of
 #                  secretVars the app receives
-#   podConfig      extra [Pod] keys
+#   podConfig      extra [Pod] keys (e.g. `Network=` — a pod member cannot set its own)
+#   podServiceConfig  extra [Service] keys for the pod unit (e.g. a bounded
+#                  ExecStartPre waiting for something the pod's Network= needs)
+#   optionalVars   subset of secretVars that may be unset in the scope
+#                  (`required = false` in secretspec.toml); written as empty
+#                  strings, as compose's `${VAR}` substitution did
+#   tsAcceptDns    false passes `--accept-dns=false` (keep podman's resolver, so
+#                  the stack can resolve names on an extra bridge); default true
 #   builds         { <name> = <[Build] keys>; } image builds for the stack, owned
 #                  by the same uid
 {
@@ -61,6 +68,9 @@
   tsImage,
   app,
   podConfig ? { },
+  podServiceConfig ? { },
+  optionalVars ? [ ],
+  tsAcceptDns ? true,
   # Image builds the stack needs: { <name> = <buildConfig>; }. They are owned by
   # the same uid as the stack, so the uid is looked up once, here.
   builds ? { },
@@ -86,7 +96,11 @@ let
     umask 077
     tmp="$(mktemp "$RUNTIME_DIRECTORY/env.XXXXXX")"
     for var in ${lib.escapeShellArgs secretVars}; do
-      val="''${!var:?$var is not set in secretspec scope ${scope}}"
+      if [[ " ${lib.escapeShellArgs optionalVars} " == *" $var "* ]]; then
+        val="''${!var-}"
+      else
+        val="''${!var:?$var is not set in secretspec scope ${scope}}"
+      fi
       case "$val" in *$'\n'*) echo "$var contains a newline" >&2; exit 1 ;; esac
       val="''${val//\\/\\\\}"
       val="''${val//\"/\\\"}"
@@ -130,7 +144,9 @@ let
   tsStart = pkgs.writeText "${name}-ts-start.sh" ''
     tailscaled --tun=tailscale0 --state=/var/lib/tailscale/tailscaled.state &
     sleep 2
-    tailscale up --auth-key="$${tsAuthKeyVar}" --hostname=${tsHostname} --accept-dns || {
+    tailscale up --auth-key="$${tsAuthKeyVar}" --hostname=${tsHostname} ${
+      if tsAcceptDns then "--accept-dns" else "--accept-dns=false"
+    } || {
       echo 'ERROR: tailscale up failed (check ${tsAuthKeyVar})' >&2
       exit 1
     }
@@ -176,6 +192,10 @@ in
         assertion = builtins.all (v: builtins.elem v secretVars) (app.secretEnv or [ ]);
         message = "quadlet stack ${name}: app.secretEnv must be a subset of secretVars";
       }
+      {
+        assertion = builtins.all (v: builtins.elem v secretVars) optionalVars;
+        message = "quadlet stack ${name}: optionalVars must be a subset of secretVars";
+      }
     ];
 
     virtualisation.quadlet = {
@@ -187,6 +207,7 @@ in
           PodName = name;
         }
         // podConfig;
+        serviceConfig = podServiceConfig;
       };
 
       builds = lib.mapAttrs (_: buildConfig: { inherit uid buildConfig; }) builds;
