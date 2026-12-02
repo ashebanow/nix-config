@@ -276,14 +276,16 @@ let
       # rejects extra hosts on a container that joins another's netns, and a
       # pod is the namespace owner here.
       (mustHave (has "AddHost=ai.fluffy-walleye.ts.net:100.106.204.40" pod.text) "the pod must pin ai.fluffy-walleye.ts.net in the shared /etc/hosts")
-      (mustHave (!(has "AddHost=" app.text) && !(has "AddHost=" ts.text)) "extra hosts belong on the pod, not a member container")
+      (mustHave (
+        !(has "AddHost=" app.text) && !(has "AddHost=" ts.text)
+      ) "extra hosts belong on the pod, not a member container")
       (mustHave (hasLine "Environment=OPENAI_API_BASE_URL=https://ai.fluffy-walleye.ts.net/v1" app.text) "openwebui-app must keep its bifrost URL")
-      (mustHave (!(has ":main" app.text) && !(has ":latest" app.text)) "the app image must be pinned, not a floating tag")
+      (mustHave (
+        !(has ":main" app.text) && !(has ":latest" app.text)
+      ) "the app image must be pinned, not a floating tag")
       (mustHave (has "Image=ghcr.io/open-webui/open-webui:v" app.text) "openwebui-app must run a pinned Open WebUI release")
       # The container-state alerts: the stack's units are invisible to node_exporter.
-      (mustHave (
-        builtins.elem "openwebui" (builtins.attrNames cfg.my.observability.rules)
-      ) "the openwebui stack must declare its container-state alert rules")
+      (mustHave (builtins.elem "openwebui" (builtins.attrNames cfg.my.observability.rules)) "the openwebui stack must declare its container-state alert rules")
     ];
 
   assertions = lib.concatMap stackAssertions stacks ++ memoryExtra ++ bifrostExtra ++ openwebuiExtra;
