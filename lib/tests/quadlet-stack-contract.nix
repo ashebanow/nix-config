@@ -93,7 +93,7 @@ let
       createText = builtins.readFile createScript;
       createLines = lines createText;
       waitText = builtins.readFile (
-        lib.removePrefix "ExecStartPre=" (lib.findFirst (l: has "-secrets-wait" l) "" (lines ts.text))
+        lib.removePrefix "ExecCondition=" (lib.findFirst (l: has "-secrets-wait" l) "" (lines ts.text))
       );
       secretName = v: "${s.name}-${v}";
       targetOf = v: s.target.${v} or v;
@@ -234,10 +234,36 @@ let
       (mustHave (
         hasLine "Restart=always" ts.text && hasLine "Restart=always" app.text
       ) "containers must be Restart=always")
-      # The wait for the secrets file is bounded and shorter than the start timeout.
+      # The wait for the secrets file is bounded and shorter than the start
+      # timeout. It is an ExecCondition, so a timeout skips the start instead of
+      # failing it: a failed ExecStartPre is retried by Restart=always forever,
+      # which hung a switch on 2026-12-01 (ADR 0007).
+      (mustHave (builtins.all
+        (t: builtins.any (l: lib.hasPrefix "ExecCondition=" l && has "-secrets-wait" l) (lines t))
+        [
+          ts.text
+          app.text
+        ]
+      ) "both containers must wait for the secrets in ExecCondition=")
       (mustHave (
-        has "-secrets-wait" ts.text && has "-secrets-wait" app.text
-      ) "both containers must wait (bounded) for the secrets")
+        !(builtins.any (l: lib.hasPrefix "ExecStartPre=" l && has "-secrets-wait" l) (
+          lines (ts.text + app.text)
+        ))
+      ) "the secrets wait must not be an ExecStartPre= (Restart= retries it forever)")
+      # A switch must neither stop the secrets unit up front nor wipe its
+      # directory: containers restarted by the switch need the marker.
+      (mustHave (!(secretsUnit.stopIfChanged or true)) "${s.name}-secrets must set stopIfChanged = false")
+      (mustHave (
+        secretsUnit.serviceConfig.RuntimeDirectoryPreserve or false == true
+      ) "${s.name}-secrets must preserve its runtime directory across restarts")
+      # The secrets unit starts a stack whose start was skipped.
+      (mustHave (
+        let
+          post = secretsUnit.serviceConfig.ExecStartPost;
+          bounce = builtins.readFile (lib.removePrefix "-" (toString post));
+        in
+        has "start --no-block ${s.name}-ts.service ${s.name}-app.service" bounce
+      ) "${s.name}-secrets must start the containers once the secrets exist")
       (mustHave (
         hasLine "TimeoutStartSec=300" ts.text && hasLine "TimeoutStartSec=300" app.text
       ) "containers must set an explicit TimeoutStartSec above the 120s secrets wait")
