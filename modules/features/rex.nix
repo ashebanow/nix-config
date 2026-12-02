@@ -195,13 +195,22 @@
         # that lost the race twice in a row would leave a confusing state, so
         # depend on it properly rather than relying on the restart to fix it.
         #
-        # Requires= as well as After= — without the key the service cannot
-        # enroll, so a missing populator is a hard failure, not something to
-        # start optimistically against. Restart=on-failure in the Rex module
-        # then covers the case where the key exists but enrolment fails.
+        # Wants=, not Requires=. Requires= also propagates stops and restarts,
+        # so any deploy that touched secretspec.toml restarted the populator and
+        # took Rex down with it. Without the key the service still fails: at
+        # credential setup, which Restart=on-failure in the Rex module retries.
+        #
+        # restartIfChanged = false: a switch never stops or restarts a running
+        # server, because that ends every session, including the terminal
+        # running the switch. On 2026-12-01 a deploy run from a Rex terminal
+        # stopped rex.service first, killed its own `sudo`, and left lumquat
+        # half-switched with every stack stopped. Upstream's home-manager module
+        # makes the same choice. A new Rex takes effect on reboot, or by hand
+        # with `sudo systemctl restart rex` from a plain ssh session.
         systemd.services.rex = {
-          requires = [ "host-secrets-populate.service" ];
+          wants = [ "host-secrets-populate.service" ];
           after = [ "host-secrets-populate.service" ];
+          restartIfChanged = false;
         };
 
         assertions = [
