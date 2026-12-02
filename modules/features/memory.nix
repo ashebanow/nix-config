@@ -34,6 +34,10 @@ _: {
         MCP_TOKEN="$MNEMOSYNE_MCP_TOKEN"
 
         log() { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*" | tee -a "$HEALTH_LOG"; }
+        # Every exit path must leave a line in the journal: without this, a
+        # command tripping `set -e` kills the unit with no output at all. Only
+        # the line number is logged — $BASH_COMMAND would carry the MCP token.
+        trap 'log "FAIL: unexpected error (exit $?) at line $LINENO"' ERR
 
         # 1. SQLite integrity
         if [ ! -f "$DB" ] || ! sqlite3 "$DB" "PRAGMA integrity_check;" 2>/dev/null | grep -q "ok"; then
@@ -48,7 +52,7 @@ _: {
         SSE_PID=$!
         sleep 2
 
-        SESSION_ID=$(grep -o 'session_id=[^&"]*' "$SSE_OUT" 2>/dev/null | head -1 | cut -d= -f2 | tr -d '\r\n ')
+        SESSION_ID=$(grep -o 'session_id=[^&"]*' "$SSE_OUT" 2>/dev/null | head -1 | cut -d= -f2 | tr -d '\r\n ' || true)
         if [ -z "$SESSION_ID" ]; then
           kill $SSE_PID 2>/dev/null || true
           rm -f "$SSE_OUT"
@@ -59,7 +63,7 @@ _: {
         MCP="curl -sf -X POST \"$BASE/messages/?session_id=$SESSION_ID\" -H 'Content-Type: application/json' $AUTH"
 
         # Initialize
-        eval "$MCP -d '{\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"health-check\",\"version\":\"1.0\"}},\"id\":1}'" >/dev/null 2>&1
+        eval "$MCP -d '{\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"health-check\",\"version\":\"1.0\"}},\"id\":1}'" >/dev/null 2>&1 || true
 
         # Wait for init response on SSE stream before sending tools/call
         INIT_OK=false
@@ -75,7 +79,7 @@ _: {
 
         # Write test memory
         TEST_CONTENT="health-check-ping-$TIMESTAMP"
-        eval "$MCP -d '{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"mnemosyne_remember\",\"arguments\":{\"content\":\"$TEST_CONTENT\",\"source\":\"health-check\"}},\"id\":2}'" >/dev/null 2>&1
+        eval "$MCP -d '{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"mnemosyne_remember\",\"arguments\":{\"content\":\"$TEST_CONTENT\",\"source\":\"health-check\"}},\"id\":2}'" >/dev/null 2>&1 || true
         # Wait for remember response on SSE stream
         for i in $(seq 1 10); do
           if grep -q '"id":2' "$SSE_OUT" 2>/dev/null; then break; fi
@@ -83,7 +87,7 @@ _: {
         done
 
         # Recall
-        eval "$MCP -d '{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"mnemosyne_recall\",\"arguments\":{\"query\":\"$TEST_CONTENT\"}},\"id\":3}'" >/dev/null 2>&1
+        eval "$MCP -d '{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"mnemosyne_recall\",\"arguments\":{\"query\":\"$TEST_CONTENT\"}},\"id\":3}'" >/dev/null 2>&1 || true
         # Wait for recall response
         for i in $(seq 1 10); do
           if grep -q '"id":3' "$SSE_OUT" 2>/dev/null; then break; fi
@@ -185,6 +189,8 @@ _: {
               "access_token:${config.my.bwsAccessTokenFile}"
             ];
             ExecStart = "${pkgs.secretspec}/bin/secretspec run -P production -S memory -- ${healthCheckScript}";
+            # Journal lines would otherwise be tagged `secretspec`, the exec'ing process.
+            SyslogIdentifier = "memory-health-check";
           };
         };
 
