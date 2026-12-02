@@ -60,11 +60,6 @@
 #                  Restart=on-failure, RestartSec=10s. Off by default, so a
 #                  stack's pod renders as quadlet generates it; for a pod
 #                  whose start can fail while something it waits on is late.
-#   optionalVars   subset of secretVars that may be unset in the scope
-#                  (`required = false` in secretspec.toml). Podman refuses an
-#                  empty secret, so an unset one is created holding
-#                  `optionalPlaceholder` instead (a provider given it fails
-#                  with an auth error; an empty key never worked either)
 #   tsAcceptDns    false passes `--accept-dns=false` (keep podman's resolver, so
 #                  the stack can resolve names on an extra bridge); default true
 #   builds         { <name> = <[Build] keys>; } image builds for the stack, owned
@@ -87,7 +82,6 @@
   podUnitConfig ? { },
   podServiceConfig ? { },
   podRetry ? false,
-  optionalVars ? [ ],
   tsAcceptDns ? true,
   # Image builds the stack needs: { <name> = <buildConfig>; }. They are owned by
   # the same uid as the stack, so the uid is looked up once, here.
@@ -105,10 +99,6 @@ let
   quadlet = config.virtualisation.quadlet;
   podUnit = quadlet.pods.${name};
   podman = config.virtualisation.podman.package;
-
-  # What an unset optional variable holds. Podman rejects an empty secret, and a
-  # container whose Secret= does not exist does not start, so it must exist.
-  optionalPlaceholder = "unset";
 
   # One binding for the "keep retrying, never give up" start-limit setting that
   # the pod (opt-in) and both containers share.
@@ -168,29 +158,24 @@ let
     driver_opts+=",store=umask 077 && $coreutils/cat > $data/\$SECRET_ID"
     driver_opts+=",delete=$coreutils/rm -f $data/\$SECRET_ID"
 
-    # create <secret name> <variable> [optional]
+    # create <secret name> <variable>
+    #
+    # Every variable must be set: podman refuses an empty secret, and a container
+    # whose Secret= does not exist does not start. So the scope marks them all
+    # `required = true`, and an unset one fails this unit, naming the variable.
     #
     # Remove then create, not `create --replace`: with the shell driver --replace
     # runs `delete` for a name that does not exist yet, with an empty SECRET_ID,
     # and a delete that succeeds there made podman 6.1.4 drop an existing secret.
     create() {
-      local val
-      if [ "''${3-}" = optional ]; then
-        val="''${!2-}"
-        [ -n "$val" ] || val=${lib.escapeShellArg optionalPlaceholder}
-      else
-        val="''${!2:?$2 is not set in secretspec scope ${scope}}"
-      fi
+      local val="''${!2:?$2 is not set in secretspec scope ${scope}}"
       if ${podman}/bin/podman secret exists "$1"; then
         ${podman}/bin/podman secret rm "$1" > /dev/null
       fi
       printf '%s' "$val" | ${podman}/bin/podman secret create --driver shell --driver-opts "$driver_opts" "$1" - > /dev/null
     }
 
-    ${lib.concatMapStrings (
-      var:
-      "create ${lib.escapeShellArg (secretName var)} ${var}${lib.optionalString (builtins.elem var optionalVars) " optional"}\n"
-    ) secretVars}
+    ${lib.concatMapStrings (var: "create ${lib.escapeShellArg (secretName var)} ${var}\n") secretVars}
     touch ${readyFile}
   '';
 
@@ -281,10 +266,6 @@ in
       {
         assertion = builtins.all (v: builtins.elem v appSecrets) (builtins.attrNames secretTargets);
         message = "quadlet stack ${name}: app.secretTargets keys must be in app.secrets";
-      }
-      {
-        assertion = builtins.all (v: builtins.elem v secretVars) optionalVars;
-        message = "quadlet stack ${name}: optionalVars must be a subset of secretVars";
       }
     ];
 

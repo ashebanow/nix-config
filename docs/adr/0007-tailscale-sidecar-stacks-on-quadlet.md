@@ -89,13 +89,15 @@ The residual is the OCI runtime spec: podman writes the final environment, secre
 into it for the runtime, whatever the driver. Quadlet runs containers with `--rm`, so it is removed
 when the container stops. It is readable by `podman` and root, as the container's environment was.
 
-**Optional variables: a behaviour change.** Podman refuses an empty secret ("secret data must be
-larger than 0"), and a container whose `Secret=` does not exist does not start. Bifrost's four
-provider keys are `required = false` in secretspec, which compose substituted as empty strings. An
-unset one is now created holding the literal placeholder `unset` (`optionalVars`), so a provider
-whose key is unset receives `unset` and fails with an auth error (before: an empty string, which
-never authenticated either). All four are set on lumquat today, so nothing changes now. Failing the
-whole stack for an unused provider was judged worse; the owner may still choose differently.
+**Every stack variable is required: a behaviour change.** Podman refuses an empty secret ("secret
+data must be larger than 0"), and a container whose `Secret=` does not exist does not start. Under
+compose, bifrost's four provider keys were `required = false` and an unset one was substituted as an
+empty string, which never authenticated. They are now `required = true` in secretspec.toml, so a
+missing key fails `bifrost-secrets.service` by name and the stack does not start, instead of a
+provider silently receiving a non-key. A placeholder value was considered and rejected by the owner
+as the quieter failure. All four are set on lumquat today. Dropping a provider means removing it
+from `config.json` and the scope together. The contract test asserts every stack variable is
+required.
 
 **Restart on change.** Config changes the unit text, so quadlet-nix restarts the unit on switch: the
 start script is a store path in the unit, the image tag carries the Dockerfile hash, and the secret
@@ -148,9 +150,8 @@ stop and start `bifrost-app` through the user manager instead. A new stack exten
   order against a user-manager unit. It is already in the `podman` user's podman namespace, as the
   stacks are. The bifrost pod joins it with `Network=llm-internal` and its unit waits, bounded, for
   the network to exist (`podServiceConfig`, with `podRetry` so a late bridge is retried). The
-  sidecar runs `--accept-dns=false` (`tsAcceptDns`) so aardvark resolves `qwen-35b-a3b`. Provider
-  keys that secretspec marks optional get a placeholder when unset (`optionalVars`; see
-  Secrets).
+  sidecar runs `--accept-dns=false` (`tsAcceptDns`) so aardvark resolves `qwen-35b-a3b`. Its
+  provider keys are required in secretspec (see Secrets).
 - *The vacuum stops only the app.* `bifrost-vacuum`, a root system unit, stops and starts
   `bifrost-app` through the stack's `userSystemctl` helper. This is a deliberate change from
   compose, where it stopped the whole `bifrost-compose.service` and the tailnet node went offline

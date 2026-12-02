@@ -26,6 +26,13 @@ let
   lines = text: lib.splitString "\n" text;
   hasLine = line: text: builtins.elem line (lines text);
 
+  # secretspec.toml uses TOML 1.1 inline tables that builtins.fromTOML rejects,
+  # so a variable's `required` flag is read from its declaration line. The
+  # production profile declares each variable first.
+  secretspecLines = lines (builtins.readFile ../../secretspec.toml);
+  isRequired =
+    v: has "required = true" (lib.findFirst (l: lib.hasPrefix "${v} = {" l) "" secretspecLines);
+
   # name: the stack (pod) name; secrets: every variable of its secretspec
   # scope, which must never appear as `NAME=value` in anything Nix renders.
   stacks = [
@@ -40,13 +47,6 @@ let
     {
       name = "bifrost";
       tsKey = "BIFROST_TS_AUTHKEY";
-      # Scope entries `required = false`: created with a placeholder when unset.
-      optional = [
-        "DEEPSEEK_API_KEY"
-        "ANTHROPIC_API_KEY"
-        "GEMINI_API_KEY"
-        "SUBQ_API_KEY"
-      ];
       # Its pod waits for the llm-internal bridge, so a failed start retries.
       podRetry = true;
       secrets = [
@@ -186,13 +186,9 @@ let
       ) "the shell driver needs list, lookup and store commands")
       (mustHave (has "store=umask 077 && " createText) "the driver's store command must set its own umask (the script's does not reach it)")
       (mustHave (has "${dir}/data" createText) "the driver must be backed by ${dir}/data")
-      (mustHave (builtins.all
-        (
-          v:
-          builtins.elem "create ${secretName v} ${v}${lib.optionalString (builtins.elem v (s.optional or [ ])) " optional"}" createLines
-        )
-        s.secrets
-      ) "${s.name}-secrets must create `${s.name}-<VAR>` for every variable, optional ones flagged")
+      (mustHave (builtins.all (
+        v: builtins.elem "create ${secretName v} ${v}" createLines
+      ) s.secrets) "${s.name}-secrets must create `${s.name}-<VAR>` for every variable")
       # Values reach podman on stdin only: exactly one line runs `secret create`,
       # it is `printf '%s' "$val" | podman secret create ... "$1" -`, and its
       # arguments never expand a value.
@@ -226,9 +222,13 @@ let
       (mustHave (
         has ready waitText && !(has "/env" waitText)
       ) "containers must wait for the readiness marker ${ready}")
+      # Podman refuses an empty secret and a container whose Secret= is missing
+      # does not start, so every variable must be required: a missing one then
+      # fails the secrets unit by name instead of reaching a container as junk.
+      (mustHave (builtins.all isRequired s.secrets) "every ${s.name} secret must be `required = true` in secretspec.toml")
       (mustHave (
-        (s.optional or [ ]) == [ ] || has "[ -n \"$val\" ] || val=unset" createText
-      ) "unset optional variables must get the placeholder (podman rejects empty secrets)")
+        !(has "unset" createText) && has ":?$2 is not set" createText
+      ) "${s.name}-secrets must fail on an unset variable, not substitute a placeholder")
       # Restart semantics: bare `podman restart` makes systemd see the main
       # process exit, and on-failure would not bring it back.
       (mustHave (

@@ -191,9 +191,10 @@ key. A readiness marker (`/run/<stack>-secrets/ready`) is written last and the
 containers wait for it. No `.env` file, and no value in the Nix store, a unit
 file or a process argument.
 
-An unset optional variable (`required = false`, bifrost's provider keys) is
-created holding the literal `unset`, because podman refuses empty secrets; the
-provider then fails with an auth error instead of sending an empty key.
+Every variable a stack consumes must be `required = true`: podman refuses an
+empty secret, so an unset one fails `<stack>-secrets.service` by name rather
+than reaching a container. Dropping bifrost's provider keys means removing the
+provider from `config.json` and the scope together.
 
 Where a value is visible: not in `podman inspect` or podman's `db.sql` (both
 show only the secret name); not at rest. **Residual:** while a container runs,

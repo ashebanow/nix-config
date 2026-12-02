@@ -82,17 +82,13 @@ _: {
       mkStack = import ../../lib/tailscale-sidecar-stack.nix { inherit lib pkgs config; };
       podman = config.virtualisation.podman.package;
 
-      # Provider keys the scope marks `required = false`. Podman refuses an
-      # empty secret, so an unset one holds the placeholder `unset` (ADR 0007):
-      # a provider whose key is unset gets that literal and fails with an auth
-      # error, where compose passed an empty string. All four are set today.
-      optionalVars = [
+      appSecrets = [
+        # Remote provider keys. Required in secretspec.toml: podman refuses an
+        # empty secret, so a missing key fails bifrost-secrets loudly (ADR 0007).
         "DEEPSEEK_API_KEY"
         "ANTHROPIC_API_KEY"
         "GEMINI_API_KEY"
         "SUBQ_API_KEY"
-      ];
-      appSecrets = optionalVars ++ [
         # Per-client virtual keys (BOX-149): one per client tool, so the log
         # view can attribute each request. Enforcement stays off (BOX-193).
         "VK_PI"
@@ -123,7 +119,6 @@ _: {
         name = "bifrost";
         scope = "bifrost";
         secretVars = [ "BIFROST_TS_AUTHKEY" ] ++ appSecrets;
-        inherit optionalVars;
         tsAuthKeyVar = "BIFROST_TS_AUTHKEY";
         tsHostname = "ai";
         # --accept-dns=false: keep podman's own resolver (aardvark) so bifrost

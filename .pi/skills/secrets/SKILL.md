@@ -84,8 +84,9 @@ and the app's in `app.secrets` (rename one inside the container with
 `app.secretTargets`). `<stack>-secrets.service` creates a podman secret per
 variable (shell driver, tmpfs) and the containers get `Secret=...,type=env`. Do
 not hand-roll an `EnvironmentFile` or `Environment=NAME` for a secret: that puts
-the value in `podman inspect`. An optional variable (`required = false`) goes in
-`optionalVars` (podman refuses empty secrets; an unset one holds `unset`).
+the value in `podman inspect`. Every variable a stack consumes must be
+`required = true` in secretspec.toml: podman refuses empty secrets, and the
+contract test enforces it.
 
 For a file-backed root consumer (tailscale / determinate-nixd), add it to the
 host's `host-<host>` scope and write it in `scripts/populate-host-secrets.sh`.
