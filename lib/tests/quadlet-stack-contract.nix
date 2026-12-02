@@ -202,6 +202,10 @@ let
       # BOX-140: the netns belongs to the pod now, so the bridge attaches to the
       # POD; a sidecar-level Network= would be rejected for a pod member.
       (mustHave (hasLine "Network=llm-internal" pod.text) "the bifrost pod must join the llm-internal bridge")
+      # The bridge is created by a system unit the user manager cannot order
+      # against, so the pod waits (bounded) for it and keeps retrying.
+      (mustHave (has "bifrost-wait-for-llm-internal" pod.text) "the bifrost pod must wait for the llm-internal network")
+      (mustHave (hasLine "StartLimitIntervalSec=0" pod.text) "the bifrost pod must keep retrying, not hit the start limit")
       (mustHave (
         !(has "Network=" ts.text)
       ) "bifrost-ts must not set Network= (a pod member shares the pod's)")
@@ -217,8 +221,8 @@ let
       # config.json's store path is in the unit text, so a config change
       # restarts the app (replaces the compose unit's restartTriggers).
       (mustHave (has "Volume=${configJson}:/app/data/config.json:ro" app.text) "config.json must be mounted read-only from the store")
-      (mustHave (hasLine "Environment=APP_HOST=127.0.0.1" app.text) "bifrost-app must bind loopback only")
-      (mustHave (hasLine "Environment=APP_PORT=8080" app.text) "bifrost-app must listen on 8080")
+      (mustHave (hasLine "Environment=\"APP_HOST=127.0.0.1\"" app.text) "bifrost-app must bind loopback only")
+      (mustHave (hasLine "Environment=\"APP_PORT=8080\"" app.text) "bifrost-app must listen on 8080")
       (mustHave (
         !(has "Environment=BIFROST_TS_AUTHKEY" app.text)
       ) "the sidecar auth key must not reach the app")

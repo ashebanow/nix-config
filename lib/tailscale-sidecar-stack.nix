@@ -43,6 +43,7 @@
 #                  passed to the app container; `secretEnv` is the subset of
 #                  secretVars the app receives
 #   podConfig      extra [Pod] keys (e.g. `Network=` — a pod member cannot set its own)
+#   podUnitConfig  extra [Unit] keys for the pod unit (e.g. StartLimitIntervalSec)
 #   podServiceConfig  extra [Service] keys for the pod unit (e.g. a bounded
 #                  ExecStartPre waiting for something the pod's Network= needs)
 #   optionalVars   subset of secretVars that may be unset in the scope
@@ -68,6 +69,7 @@
   tsImage,
   app,
   podConfig ? { },
+  podUnitConfig ? { },
   podServiceConfig ? { },
   optionalVars ? [ ],
   tsAcceptDns ? true,
@@ -207,6 +209,7 @@ in
           PodName = name;
         }
         // podConfig;
+        unitConfig = podUnitConfig;
         serviceConfig = podServiceConfig;
       };
 

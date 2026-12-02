@@ -138,6 +138,8 @@ _: {
         # `qwen-35b-a3b`. Outbound internet (provider APIs) is NAT'd by the
         # bridge, so no second network is needed.
         podConfig.Network = "llm-internal";
+        # Like the containers: keep retrying while the bridge or secrets are late.
+        podUnitConfig.StartLimitIntervalSec = 0;
         podServiceConfig = {
           ExecStartPre = [ "${waitForNetwork}" ];
           TimeoutStartSec = 180;
