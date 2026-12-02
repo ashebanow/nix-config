@@ -333,6 +333,20 @@ let
       (mustHave (has "Image=ghcr.io/open-webui/open-webui@sha256:" app.text) "openwebui-app must pin the Open WebUI image by digest")
       # The container-state alerts: the stack's units are invisible to node_exporter.
       (mustHave (builtins.elem "openwebui" (builtins.attrNames cfg.my.observability.rules)) "the openwebui stack must declare its container-state alert rules")
+      # systemd unquotes `Environment="..."`: `\"` and `\\` are escapes and `%`
+      # starts a specifier (`%%` is a literal percent). Un-escaping the rendered
+      # line must give back exactly the value the module is built from.
+      (mustHave (
+        let
+          line = lib.findFirst (l: lib.hasPrefix "Environment=\"OPENAI_API_CONFIGS=" l) "" (
+            lines (builtins.unsafeDiscardStringContext app.text)
+          );
+          quoted = lib.removeSuffix "\"" (lib.removePrefix "Environment=\"OPENAI_API_CONFIGS=" line);
+          unescaped = builtins.replaceStrings [ "\\\\" "\\\"" "%%" ] [ "\\" "\"" "%" ] quoted;
+          noLoosePercent = !(has "%" (builtins.replaceStrings [ "%%" ] [ "" ] quoted));
+        in
+        line != "" && noLoosePercent && builtins.fromJSON unescaped == import ../openwebui-api-configs.nix
+      ) "OPENAI_API_CONFIGS must round-trip through the rendered unit to the module's exact value")
     ];
 
   assertions = lib.concatMap stackAssertions stacks ++ memoryExtra ++ bifrostExtra ++ openwebuiExtra;
