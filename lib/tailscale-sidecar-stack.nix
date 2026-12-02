@@ -162,7 +162,7 @@ let
     #
     # Every variable must be set: podman refuses an empty secret, and a container
     # whose Secret= does not exist does not start. So the scope marks them all
-    # `required = true`, and an unset one fails this unit, naming the variable.
+    # `required = true`, and a missing one fails this unit, naming the variable.
     #
     # Remove then create, not `create --replace`: with the shell driver --replace
     # runs `delete` for a name that does not exist yet, with an empty SECRET_ID,
