@@ -2,9 +2,11 @@
 #
 # Shared by the three stacks that publish an app on the tailnet through their
 # own sidecar node — memory (BOX-362), bifrost (BOX-363), openwebui (BOX-364).
-# It returns `{ uid; config; }`: `config` is a NixOS config fragment the calling
-# feature module merges into its own `config = mkIf ... (mkMerge [ ... ])`, and
-# `uid` is the user manager's uid, for system units that must reach it.
+# It returns `{ uid; userSystemctl; config; }`: `config` is a NixOS config
+# fragment the calling feature module merges into its own
+# `config = mkIf ... (mkMerge [ ... ])`, `uid` is the user manager's uid, and
+# `userSystemctl` is a script that runs `systemctl --user` against that user
+# manager from any system unit (as root or as the owner).
 #
 # What a stack is:
 #
@@ -93,6 +95,18 @@ let
   envDir = "/run/${secretsUnit}";
   envFile = "${envDir}/env";
 
+  # `systemctl --user` for the stack owner, from a system unit. As root it goes
+  # through runuser; as the owner it only needs XDG_RUNTIME_DIR (no polkit).
+  userSystemctl = pkgs.writeShellScript "${name}-user-systemctl" ''
+    export XDG_RUNTIME_DIR="/run/user/${toString uid}"
+    if [ "$(${pkgs.coreutils}/bin/id -u)" = ${toString uid} ]; then
+      exec ${pkgs.systemd}/bin/systemctl --user "$@"
+    fi
+    exec ${pkgs.util-linux}/bin/runuser -u ${user} -- \
+      ${pkgs.coreutils}/bin/env XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
+      ${pkgs.systemd}/bin/systemctl --user "$@"
+  '';
+
   # Runs under `secretspec run`, so the scope's variables are in its environment.
   # Atomic rename: the containers wait for the file to exist and be non-empty,
   # so it must never be visible half-written. Values are written as double-quoted
@@ -131,10 +145,8 @@ let
   # restarted. The user manager may legitimately be unreachable; failure is
   # ignored (`-` on ExecStartPost).
   bouncePod = pkgs.writeShellScript "${secretsUnit}-bounce-pod" ''
-    export XDG_RUNTIME_DIR="/run/user/${toString uid}"
-    systemctl=${pkgs.systemd}/bin/systemctl
-    if $systemctl --user is-active --quiet ${name}-ts.service; then
-      exec $systemctl --user restart ${name}-pod.service
+    if ${userSystemctl} is-active --quiet ${name}-ts.service; then
+      exec ${userSystemctl} restart ${name}-pod.service
     fi
   '';
 
@@ -190,9 +202,9 @@ let
   };
 in
 {
-  # `uid` is for callers that need to address the same user manager; `config`
-  # is the fragment to merge.
-  inherit uid;
+  # `uid` and `userSystemctl` are for callers that need to address the same
+  # user manager; `config` is the fragment to merge.
+  inherit uid userSystemctl;
   config = {
     assertions = [
       {

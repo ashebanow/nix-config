@@ -175,6 +175,14 @@ let
         pre != null && has "memory-wait-for-stack" (toString pre)
       ) "memory-health-check must have the bounded wait-for-stack ExecStartPre")
       (mustHave (
+        let
+          waitText = builtins.readFile (
+            toString cfg.systemd.services.memory-health-check.serviceConfig.ExecStartPre
+          );
+        in
+        has "memory-user-systemctl" waitText && !(has "XDG_RUNTIME_DIR" waitText)
+      ) "the health check's wait must use the stack's user-systemctl helper, not its own XDG_RUNTIME_DIR")
+      (mustHave (
         build.owner == q.pods.memory.owner
       ) "the build unit must belong to the stack's user manager")
       # The tailnet identity lives in the existing named volume.
@@ -203,6 +211,13 @@ let
       vacuumScript = builtins.readFile (
         builtins.head (lib.splitString " " (toString vacuum.serviceConfig.ExecStart))
       );
+      # The helper the vacuum calls: found by its name among the script's words.
+      userSystemctl = lib.findFirst (lib.hasSuffix "-bifrost-user-systemctl") null (
+        builtins.filter builtins.isString (builtins.split "[[:space:]'\"]+" vacuumScript)
+      );
+      userSystemctlText = if userSystemctl == null then "" else builtins.readFile userSystemctl;
+      owner = cfg.my.baseUsername;
+      ownerUid = toString cfg.users.users.${owner}.uid;
       # `has` cannot take a string that carries store-path context.
       configJson = builtins.unsafeDiscardStringContext "${../../compose/llm/bifrost-config.json}";
       secrets = (builtins.head (builtins.filter (s: s.name == "bifrost") stacks)).secrets;
@@ -245,8 +260,20 @@ let
         !(has "bifrost-compose" vacuumScript)
       ) "bifrost-vacuum must not reference bifrost-compose")
       (mustHave (
-        has "systemctl --user" vacuumScript && has "bifrost-app.service" vacuumScript
-      ) "bifrost-vacuum must control bifrost-app via the user manager")
+        userSystemctl != null && has "bifrost-app.service" vacuumScript
+      ) "bifrost-vacuum must control bifrost-app through the stack's user-systemctl helper")
+      (mustHave (
+        !(has "bifrost-ts.service" vacuumScript)
+      ) "bifrost-vacuum must leave the sidecar running")
+      # The helper must act as the stack's owner, on the owner's user manager.
+      (mustHave
+        (
+          has "runuser -u ${owner} " userSystemctlText
+          && has "/run/user/${ownerUid}" userSystemctlText
+          && has "systemctl --user" userSystemctlText
+        )
+        "the user-systemctl helper must run systemctl --user as the stack owner (${owner}, uid ${ownerUid})"
+      )
       (mustHave (has "chown" vacuumScript) "bifrost-vacuum must restore db ownership")
       (mustHave (has "trap" vacuumScript) "bifrost-vacuum must restart the app on any exit path")
       (mustHave (

@@ -194,8 +194,6 @@ _: {
               path = [
                 pkgs.sqlite
                 pkgs.coreutils
-                pkgs.systemd
-                pkgs.util-linux
               ];
               serviceConfig = {
                 Type = "oneshot";
@@ -206,18 +204,11 @@ _: {
                   data=${bifrostDataDir}
 
                   # The app is a unit in ${config.my.baseUsername}'s systemd *user*
-                  # manager (ADR 0007), which this root system unit reaches by
-                  # running systemctl as that user with XDG_RUNTIME_DIR set. Only
-                  # the app stops: the sidecar keeps the tailnet node up, and the
-                  # database is the app's alone.
-                  user_systemctl() {
-                    runuser -u ${config.my.baseUsername} -- \
-                      env XDG_RUNTIME_DIR=/run/user/${toString stack.uid} \
-                      systemctl --user "$@"
-                  }
-
-                  trap 'user_systemctl start bifrost-app.service || true' EXIT
-                  user_systemctl stop bifrost-app.service
+                  # manager (ADR 0007); the stack's helper reaches it from this
+                  # root unit. Only the app stops: the sidecar keeps the tailnet
+                  # node up, and the database is the app's alone.
+                  trap '${stack.userSystemctl} start bifrost-app.service || true' EXIT
+                  ${stack.userSystemctl} stop bifrost-app.service
 
                   for db in logs.db config.db; do
                     f="$data/$db"

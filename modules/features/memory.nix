@@ -76,12 +76,11 @@ _: {
       };
       dataDir = "/var/lib/mnemosyne";
       backupDir = "${dataDir}/backups";
-      # Runs as `podman` (the unit's User=), whose user manager owns the stack:
-      # `systemctl --user` reaches it through XDG_RUNTIME_DIR, with no polkit.
+      # Runs as `podman` (the unit's User=), whose user manager owns the stack;
+      # the stack's helper reaches it with no polkit.
       waitForStack = pkgs.writeShellScript "memory-wait-for-stack" ''
-        export XDG_RUNTIME_DIR="/run/user/${toString stack.uid}"
         for _ in $(${pkgs.coreutils}/bin/seq 60); do
-          ${pkgs.systemd}/bin/systemctl --user is-active --quiet memory-app.service && exit 0
+          ${stack.userSystemctl} is-active --quiet memory-app.service && exit 0
           ${pkgs.coreutils}/bin/sleep 1
         done
         msg="FAIL: memory-app.service not active after 60s (systemctl --user, uid ${toString stack.uid})"
