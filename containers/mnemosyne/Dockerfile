@@ -19,7 +19,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN useradd --create-home --shell /bin/bash mnemosyne
 
 # Install mnemosyne with local embeddings (fastembed + bge-small-en-v1.5, ~800MB RAM)
-RUN pip install --no-cache-dir "mnemosyne-memory[embeddings]==3.12.2" starlette uvicorn mcp
+#
+# Every top-level package is pinned. mnemosyne 3.12.2 needs the mcp 1.x API; an
+# unpinned rebuild on 2026-12-01 pulled mcp 2.3.0 and the server crashed at
+# start ('Server' object has no attribute 'list_tools'). These are the versions
+# of the image that ran without problems. Bump them together, deliberately.
+RUN pip install --no-cache-dir "mnemosyne-memory[embeddings]==3.12.2" \
+    "mcp==1.28.1" "starlette==1.3.1" "sse-starlette==3.4.5" "uvicorn==0.51.0"
 
 # Data directory for SQLite database
 RUN mkdir -p /data && chown mnemosyne:mnemosyne /data
