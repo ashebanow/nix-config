@@ -10,6 +10,10 @@
   # Capability flags — enables feature modules via mkIf guards
   my.base = true;
   my.baseUsername = "podman";
+  # Pinned to the uid the account already has on the host (`id -u podman`, read
+  # 2026-12-01), which is what NixOS auto-allocated. Rootless quadlet units are
+  # addressed by uid (docs/adr/0007), so it must be a value, not an allocation.
+  users.users.podman.uid = 1001;
   my.baseTimezone = "America/Los_Angeles";
   my.cliProductivityTools = true;
   my.cliSecurityTools = true;

@@ -20,8 +20,75 @@ _: {
     }:
     let
       cfg = config.my;
+      mkStack = import ../../lib/tailscale-sidecar-stack.nix { inherit lib pkgs config; };
+      imageDir = ../../containers/mnemosyne;
+      imageHash = builtins.substring 0 12 (
+        builtins.hashFile "sha256" ../../containers/mnemosyne/Dockerfile
+      );
+      stack = mkStack {
+        name = "memory";
+        scope = "memory";
+        secretVars = [
+          "MEMORY_TS_AUTHKEY"
+          "MNEMOSYNE_MCP_TOKEN"
+        ];
+        tsAuthKeyVar = "MEMORY_TS_AUTHKEY";
+        tsHostname = "memory";
+        # `<compose project>_<volume>`: the volume podman-compose created.
+        # It holds the tailnet identity; renaming it re-registers the node.
+        tsStateVolume = "memory_ts-state";
+        serveTarget = "http://localhost:8000";
+        # Pinned: the sidecar was running :latest at v1.98.4 (same image as
+        # bifrost's pin) when this migrated, so nothing changes version.
+        tsImage = "docker.io/tailscale/tailscale:v1.98.4";
+        # The app image, built from the repo Dockerfile. The tag carries the
+        # Dockerfile's hash, so editing it changes memory-app's unit text (which
+        # restarts it) and the build unit's text (which rebuilds). It rebuilds
+        # on a Dockerfile change only, so the Dockerfile pins what it installs.
+        builds.mnemosyne = {
+          File = "${imageDir}/Dockerfile";
+          SetWorkingDirectory = "${imageDir}";
+          ImageTag = "localhost/mnemosyne-memory:${imageHash}";
+        };
+        app = {
+          secretEnv = [ "MNEMOSYNE_MCP_TOKEN" ];
+          containerConfig = {
+            Image = config.virtualisation.quadlet.builds.mnemosyne.ref;
+            Volume = [ "${dataDir}:/data" ];
+            Environment = {
+              MNEMOSYNE_DATA_DIR = "/data";
+              # Embedding model: local fastembed (bge-small-en-v1.5, 384-dim, ~133MB)
+              MNEMOSYNE_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5";
+              # LLM consolidation: disabled (Hermes handles LLM, this is storage only)
+              MNEMOSYNE_LLM_ENABLED = "false";
+              # Vector compression: int8 (384 bytes/vector, good balance)
+              MNEMOSYNE_VEC_TYPE = "int8";
+              # Working memory: 10K max items, 24h TTL for unconsolidated
+              MNEMOSYNE_WM_MAX_ITEMS = "10000";
+              MNEMOSYNE_WM_TTL_HOURS = "24";
+              # Episodic memory: 50K max entries
+              MNEMOSYNE_EP_LIMIT = "50000";
+              # Recency halflife: 1 week
+              MNEMOSYNE_RECENCY_HALFLIFE = "168";
+            };
+          };
+        };
+      };
       dataDir = "/var/lib/mnemosyne";
       backupDir = "${dataDir}/backups";
+      # Runs as `podman` (the unit's User=), whose user manager owns the stack:
+      # `systemctl --user` reaches it through XDG_RUNTIME_DIR, with no polkit.
+      waitForStack = pkgs.writeShellScript "memory-wait-for-stack" ''
+        export XDG_RUNTIME_DIR="/run/user/${toString stack.uid}"
+        for _ in $(${pkgs.coreutils}/bin/seq 60); do
+          ${pkgs.systemd}/bin/systemctl --user is-active --quiet memory-app.service && exit 0
+          ${pkgs.coreutils}/bin/sleep 1
+        done
+        msg="FAIL: memory-app.service not active after 60s (systemctl --user, uid ${toString stack.uid})"
+        echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $msg" | tee -a "${dataDir}/health.log" >&2
+        exit 1
+      '';
+
       # End-to-end health check script. Runs via `secretspec run -S memory`,
       # which injects MNEMOSYNE_MCP_TOKEN into the environment.
       healthCheckScript = pkgs.writeShellScript "memory-health-check" ''
@@ -114,132 +181,108 @@ _: {
       '';
     in
     {
-      config = lib.mkIf cfg.memory {
-        # Data directory and backup directory
-        systemd.tmpfiles.rules = [
-          "d ${dataDir} 0777 ${cfg.baseUsername} ${cfg.baseUsername} -"
-          "d ${backupDir} 0777 ${cfg.baseUsername} ${cfg.baseUsername} -"
-          "d /etc/memory 0777 root root -"
-          "L+ /etc/memory/compose.yml - - - - ${../../compose/memory/compose.yml}"
-          "L+ /etc/memory/Dockerfile - - - - ${../../containers/mnemosyne/Dockerfile}"
-        ];
+      config = lib.mkIf cfg.memory (
+        lib.mkMerge [
+          # ── Mnemosyne stack: a quadlet pod (docs/adr/0007) ───────
+          # memory-ts (tailscale sidecar) and memory-app share the netns of the
+          # `memory` pod, so restarting either keeps them in one namespace.
+          stack.config
+          {
+            # The stack's units are in the podman *user* manager, which
+            # node_exporter's systemd collector cannot see, so liveness is
+            # alerted from the podman exporter instead (memory.rules.yaml).
+            my.observability.rules.memory = {
+              files = [ ./memory.rules.yaml ];
+              type = "metrics";
+            };
 
-        # ── Mnemosyne compose stack ──────────────────────────────
-        systemd.services.memory-compose = {
-          description = "Mnemosyne memory layer compose stack";
-          after = [ "network-online.target" ];
-          wants = [ "network-online.target" ];
-          wantedBy = [ "multi-user.target" ];
-          path = [
-            pkgs.podman-compose
-            config.virtualisation.podman.package
-            pkgs.secretspec
-            pkgs.bws
-          ];
-          serviceConfig = {
-            Type = "oneshot";
-            RemainAfterExit = "yes";
-            User = cfg.baseUsername;
-            Environment = [
-              "SECRETSPEC_FILE=${config.my.secretspecManifest}"
-              "SECRETSPEC_PROVIDER=bws-service"
+            # Data directory and backup directory
+            systemd.tmpfiles.rules = [
+              "d ${dataDir} 0777 ${cfg.baseUsername} ${cfg.baseUsername} -"
+              "d ${backupDir} 0777 ${cfg.baseUsername} ${cfg.baseUsername} -"
             ];
-            LoadCredential = [
-              "access_token:${config.my.bwsAccessTokenFile}"
-            ];
-            ExecStartPre = pkgs.writeShellScript "memory-build-image" ''
-              set -e
-              export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-              # Always rebuild to pick up Dockerfile changes
-              echo "Building mnemosyne-memory image..."
-              podman build -t mnemosyne-memory:latest -f /etc/memory/Dockerfile /etc/memory
-            '';
-            ExecStart = pkgs.writeShellScript "memory-compose-start" ''
-              set -e
-              export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-              # secretspec injects the memory scope (MEMORY_TS_AUTHKEY,
-              # MNEMOSYNE_MCP_TOKEN); podman-compose substitutes them in
-              # compose.yml. No .env file is written.
-              exec ${pkgs.secretspec}/bin/secretspec run -P production -S memory -- \
-                ${pkgs.podman-compose}/bin/podman-compose -f /etc/memory/compose.yml up -d
-            '';
-            ExecStop = "${pkgs.podman-compose}/bin/podman-compose -f /etc/memory/compose.yml down";
-          };
-        };
 
-        # ── Health check (systemd timer, every 30 min) ────────────
-        systemd.services.memory-health-check = {
-          description = "Mnemosyne end-to-end health check";
-          after = [ "memory-compose.service" ];
-          requires = [ "memory-compose.service" ];
-          path = [
-            pkgs.secretspec
-            pkgs.bws
-            pkgs.curl
-            pkgs.sqlite
-          ];
-          serviceConfig = {
-            Type = "oneshot";
-            User = cfg.baseUsername;
-            Environment = [
-              "SECRETSPEC_FILE=${config.my.secretspecManifest}"
-              "SECRETSPEC_PROVIDER=bws-service"
-            ];
-            LoadCredential = [
-              "access_token:${config.my.bwsAccessTokenFile}"
-            ];
-            ExecStart = "${pkgs.secretspec}/bin/secretspec run -P production -S memory -- ${healthCheckScript}";
-            # Journal lines would otherwise be tagged `secretspec`, the exec'ing process.
-            SyslogIdentifier = "memory-health-check";
-          };
-        };
+            # ── Health check (systemd timer, every 30 min) ────────────
+            systemd.services.memory-health-check = {
+              description = "Mnemosyne end-to-end health check";
+              # No `after`/`requires`: the stack's units live in the podman user
+              # manager, which system units cannot name. The ExecStartPre below is
+              # the substitute: it waits (bounded) for memory-app to be active, so
+              # a check that fires just after boot or a deploy does not report a
+              # stack that is merely starting, and fails with a logged reason if
+              # it never comes up.
+              path = [
+                pkgs.secretspec
+                pkgs.bws
+                pkgs.curl
+                pkgs.sqlite
+              ];
+              serviceConfig = {
+                Type = "oneshot";
+                User = cfg.baseUsername;
+                Environment = [
+                  "SECRETSPEC_FILE=${config.my.secretspecManifest}"
+                  "SECRETSPEC_PROVIDER=bws-service"
+                ];
+                LoadCredential = [
+                  "access_token:${config.my.bwsAccessTokenFile}"
+                ];
+                ExecStartPre = waitForStack;
+                ExecStart = "${pkgs.secretspec}/bin/secretspec run -P production -S memory -- ${healthCheckScript}";
+                # Journal lines would otherwise be tagged `secretspec`, the exec'ing process.
+                SyslogIdentifier = "memory-health-check";
+              };
+            };
 
-        systemd.timers.memory-health-check = {
-          description = "Mnemosyne health check timer";
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnCalendar = "*:0/30";
-            RandomizedDelaySec = 60;
-            Persistent = true;
-          };
-        };
+            systemd.timers.memory-health-check = {
+              description = "Mnemosyne health check timer";
+              wantedBy = [ "timers.target" ];
+              timerConfig = {
+                OnCalendar = "*:0/30";
+                RandomizedDelaySec = 60;
+                Persistent = true;
+              };
+            };
 
-        # ── Daily SQLite backup ───────────────────────────────────
-        systemd.services.memory-backup = {
-          description = "Daily Mnemosyne database backup";
-          after = [ "memory-compose.service" ];
-          path = [ pkgs.sqlite ];
-          serviceConfig = {
-            Type = "oneshot";
-            User = cfg.baseUsername;
-          };
-          script = ''
-            set -euo pipefail
-            DB="${dataDir}/mnemosyne.db"
-            BACKUP="${backupDir}/mnemosyne-$(date +%Y%m%d).db"
-            RETENTION_DAYS=7
+            # ── Daily SQLite backup ───────────────────────────────────
+            systemd.services.memory-backup = {
+              description = "Daily Mnemosyne database backup";
+              # No ordering on the stack: the backup reads the SQLite file directly,
+              # and `.backup` is safe while the app has it open.
+              path = [ pkgs.sqlite ];
+              serviceConfig = {
+                Type = "oneshot";
+                User = cfg.baseUsername;
+              };
+              script = ''
+                set -euo pipefail
+                DB="${dataDir}/mnemosyne.db"
+                BACKUP="${backupDir}/mnemosyne-$(date +%Y%m%d).db"
+                RETENTION_DAYS=7
 
-            if [ -f "$DB" ]; then
-              sqlite3 "$DB" ".backup '$BACKUP'"
-              echo "Backup created: $BACKUP ($(stat -c%s "$BACKUP") bytes)"
+                if [ -f "$DB" ]; then
+                  sqlite3 "$DB" ".backup '$BACKUP'"
+                  echo "Backup created: $BACKUP ($(stat -c%s "$BACKUP") bytes)"
 
-              # Rotate old backups
-              find "${backupDir}" -name "mnemosyne-*.db" -mtime +$RETENTION_DAYS -delete 2>/dev/null || true
-            else
-              echo "No database to back up (not yet created)"
-            fi
-          '';
-        };
+                  # Rotate old backups
+                  find "${backupDir}" -name "mnemosyne-*.db" -mtime +$RETENTION_DAYS -delete 2>/dev/null || true
+                else
+                  echo "No database to back up (not yet created)"
+                fi
+              '';
+            };
 
-        systemd.timers.memory-backup = {
-          description = "Daily Mnemosyne database backup";
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnCalendar = "daily";
-            RandomizedDelaySec = 1800;
-            Persistent = true;
-          };
-        };
-      };
+            systemd.timers.memory-backup = {
+              description = "Daily Mnemosyne database backup";
+              wantedBy = [ "timers.target" ];
+              timerConfig = {
+                OnCalendar = "daily";
+                RandomizedDelaySec = 1800;
+                Persistent = true;
+              };
+            };
+          }
+        ]
+      );
     };
 }
