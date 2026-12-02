@@ -48,7 +48,7 @@ _: {
           ImageTag = "localhost/mnemosyne-memory:${imageHash}";
         };
         app = {
-          secretEnv = [ "MNEMOSYNE_MCP_TOKEN" ];
+          secrets = [ "MNEMOSYNE_MCP_TOKEN" ];
           containerConfig = {
             Image = config.virtualisation.quadlet.builds.mnemosyne.ref;
             Volume = [ "${dataDir}:/data" ];

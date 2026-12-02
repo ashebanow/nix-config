@@ -13,7 +13,7 @@
 #   <name>.pod            owns the network namespace (the infra container)
 #   <name>-ts.container   tailscaled + `tailscale serve`, in the pod
 #   <name>-app.container  the app, in the pod
-#   <name>-secrets.service (system, root-managed) writes the secrets env file
+#   <name>-secrets.service (system unit) creates the stack's podman secrets
 #
 # The pod is the point. The incident this replaces (BOX-361): `podman restart`
 # of the sidecar gave it a new netns and left the app in the old one, so the
@@ -26,11 +26,16 @@
 # which quadlet-nix generates the units for. The user must have a pinned uid
 # (see hosts/lumquat/configuration.nix) and linger (base.nix).
 #
-# Secrets never enter the store, a unit file or a persistent disk: `<name>-secrets` runs
-# `secretspec run -S <scope>` and writes the scope's variables to a 0400 file in
-# a tmpfs RuntimeDirectory owned by the rootless user. The containers read it
-# as a systemd `EnvironmentFile` and receive each variable by *name* only
-# (`Environment=NAME`), which podman fills from the service environment.
+# Secrets never enter the store, a unit file, a command line or a persistent
+# disk. `<name>-secrets` runs `secretspec run -S <scope>` and, per variable,
+# `podman secret create --driver shell` named `<name>-<VAR>`, value on stdin.
+# The shell driver keeps the value in a file under a tmpfs RuntimeDirectory
+# (`/run/<name>-secrets/data`, 0700, owned by the rootless user); podman's own
+# database holds only the name and the driver's commands. Containers get each
+# one as a quadlet `Secret=<name>-<VAR>,type=env,target=T`: the driver reads
+# the value when the container starts and podman injects it without it
+# appearing in `podman inspect` or podman's db (ADR 0007 has the full
+# visibility table). The sidecar gets only its own auth key.
 #
 # Arguments (all named):
 #   name           stack name; pod, unit and container names derive from it
@@ -40,13 +45,13 @@
 #   tsHostname     tailnet hostname of the sidecar node
 #   tsStateVolume  EXISTING named volume holding the tailnet identity
 #   serveTarget    what `tailscale serve` proxies to (the app, on localhost)
-#   app            { containerConfig, serviceConfig?, unitConfig?, secretEnv? }
-#                  passed to the app container; `secretEnv` is the subset of
-#                  secretVars the app receives
-#   secretAliases  { <NAME> = "<VAR>"; } extra env file entries: NAME gets VAR's
-#                  value, for an app that reads a secret under another name
-#                  (openwebui: OPENAI_API_KEY from VK_OPENWEBUI). NAME may then
-#                  appear in app.secretEnv. Optional.
+#   app            { containerConfig, serviceConfig?, unitConfig?, secrets?,
+#                  secretTargets? } passed to the app container. `secrets` is
+#                  the subset of secretVars the app receives (never the
+#                  sidecar's auth key); `secretTargets` { <VAR> = "<NAME>"; }
+#                  renames a variable inside the container, for an app that
+#                  reads a secret under another name (openwebui: VK_OPENWEBUI
+#                  arrives as OPENAI_API_KEY).
 #   podConfig      extra [Pod] keys (e.g. `Network=` — a pod member cannot set its own)
 #   podUnitConfig  extra [Unit] keys for the pod unit
 #   podServiceConfig  extra [Service] keys for the pod unit (e.g. a bounded
@@ -56,8 +61,10 @@
 #                  stack's pod renders as quadlet generates it; for a pod
 #                  whose start can fail while something it waits on is late.
 #   optionalVars   subset of secretVars that may be unset in the scope
-#                  (`required = false` in secretspec.toml); written as empty
-#                  strings, as compose's `${VAR}` substitution did
+#                  (`required = false` in secretspec.toml). Podman refuses an
+#                  empty secret, so an unset one is created holding
+#                  `optionalPlaceholder` instead (a provider given it fails
+#                  with an auth error; an empty key never worked either)
 #   tsAcceptDns    false passes `--accept-dns=false` (keep podman's resolver, so
 #                  the stack can resolve names on an extra bridge); default true
 #   builds         { <name> = <[Build] keys>; } image builds for the stack, owned
@@ -82,7 +89,6 @@
   podRetry ? false,
   optionalVars ? [ ],
   tsAcceptDns ? true,
-  secretAliases ? { },
   # Image builds the stack needs: { <name> = <buildConfig>; }. They are owned by
   # the same uid as the stack, so the uid is looked up once, here.
   builds ? { },
@@ -98,6 +104,11 @@ let
   uid = config.users.users.${user}.uid;
   quadlet = config.virtualisation.quadlet;
   podUnit = quadlet.pods.${name};
+  podman = config.virtualisation.podman.package;
+
+  # What an unset optional variable holds. Podman rejects an empty secret, and a
+  # container whose Secret= does not exist does not start, so it must exist.
+  optionalPlaceholder = "unset";
 
   # One binding for the "keep retrying, never give up" start-limit setting that
   # the pod (opt-in) and both containers share.
@@ -106,8 +117,17 @@ let
   };
 
   secretsUnit = "${name}-secrets";
-  envDir = "/run/${secretsUnit}";
-  envFile = "${envDir}/env";
+  secretsDir = "/run/${secretsUnit}";
+  # The shell driver's backing files: a subdirectory, because its `list` command
+  # is `ls` of it and the readiness marker must not look like a secret.
+  dataDir = "${secretsDir}/data";
+  readyFile = "${secretsDir}/ready";
+
+  appSecrets = app.secrets or [ ];
+  secretTargets = app.secretTargets or { };
+  # The one place secret names are derived (script and units both use it).
+  secretName = var: "${name}-${var}";
+  secretLine = var: target: "${secretName var},type=env,target=${target}";
 
   # `systemctl --user` for the stack owner, from a system unit. As root it goes
   # through runuser; as the owner it only needs XDG_RUNTIME_DIR (no polkit).
@@ -122,41 +142,63 @@ let
   '';
 
   # Runs under `secretspec run`, so the scope's variables are in its environment.
-  # Atomic rename: the containers wait for the file to exist and be non-empty,
-  # so it must never be visible half-written. Values are written as double-quoted
-  # systemd EnvironmentFile entries; a newline cannot be represented, so it is
-  # refused rather than silently truncated.
-  writeEnv = pkgs.writeShellScript "${secretsUnit}-write" ''
+  #
+  # The driver commands use absolute store paths: they run later, from the user
+  # manager's `podman` at container start, whose PATH is not ours, and podman
+  # stores them with the secret. They are refreshed on every run of this unit
+  # (remove, create), and the unit restarts whenever they change.
+  #
+  # `store` sets its own umask: podman runs it in its own context, so this
+  # script's umask does not reach the file (it came out 0644 otherwise).
+  # `delete` is `rm -f`, not plain `rm`: after a reboot the tmpfs files are gone
+  # but podman still knows the secret, and a failing delete would make it
+  # impossible to remove or replace.
+  #
+  # Values travel on stdin through a shell builtin, never in a command line.
+  # Only the readiness marker, written last, releases the containers.
+  createSecrets = pkgs.writeShellScript "${secretsUnit}-create" ''
     set -euo pipefail
     umask 077
-    tmp="$(mktemp "$RUNTIME_DIRECTORY/env.XXXXXX")"
-    for var in ${lib.escapeShellArgs secretVars}; do
-      if [[ " ${lib.escapeShellArgs optionalVars} " == *" $var "* ]]; then
-        val="''${!var-}"
+    data=${dataDir}
+    mkdir -p "$data"
+    rm -f ${readyFile}
+    coreutils=${pkgs.coreutils}/bin
+    driver_opts="list=$coreutils/ls $data"
+    driver_opts+=",lookup=$coreutils/cat $data/\$SECRET_ID"
+    driver_opts+=",store=umask 077 && $coreutils/cat > $data/\$SECRET_ID"
+    driver_opts+=",delete=$coreutils/rm -f $data/\$SECRET_ID"
+
+    # create <secret name> <variable> [optional]
+    #
+    # Remove then create, not `create --replace`: with the shell driver --replace
+    # runs `delete` for a name that does not exist yet, with an empty SECRET_ID,
+    # and a delete that succeeds there made podman 6.1.4 drop an existing secret.
+    create() {
+      local val
+      if [ "''${3-}" = optional ]; then
+        val="''${!2-}"
+        [ -n "$val" ] || val=${lib.escapeShellArg optionalPlaceholder}
       else
-        val="''${!var:?$var is not set in secretspec scope ${scope}}"
+        val="''${!2:?$2 is not set in secretspec scope ${scope}}"
       fi
-      case "$val" in *$'\n'*) echo "$var contains a newline" >&2; exit 1 ;; esac
-      val="''${val//\\/\\\\}"
-      val="''${val//\"/\\\"}"
-      printf '%s="%s"\n' "$var" "$val" >> "$tmp"
-    done
-    ${lib.concatStrings (
-      lib.mapAttrsToList (alias: source: ''
-        val="''${${source}}"
-        val="''${val//\\/\\\\}"
-        val="''${val//\"/\\\"}"
-        printf '%s="%s"\n' ${lib.escapeShellArg alias} "$val" >> "$tmp"
-      '') secretAliases
-    )}
-    mv "$tmp" "$RUNTIME_DIRECTORY/env"
+      if ${podman}/bin/podman secret exists "$1"; then
+        ${podman}/bin/podman secret rm "$1" > /dev/null
+      fi
+      printf '%s' "$val" | ${podman}/bin/podman secret create --driver shell --driver-opts "$driver_opts" "$1" - > /dev/null
+    }
+
+    ${lib.concatMapStrings (
+      var:
+      "create ${lib.escapeShellArg (secretName var)} ${var}${lib.optionalString (builtins.elem var optionalVars) " optional"}\n"
+    ) secretVars}
+    touch ${readyFile}
   '';
 
-  # Re-reading secrets must reach the containers: they read the file only when
-  # they start. So when this unit runs again while the stack is up (a deploy, or
-  # a manual `systemctl restart`), bounce the pod. At boot the sidecar is not
-  # active yet — the containers are still waiting for the file — so nothing is
-  # restarted. The user manager may legitimately be unreachable; failure is
+  # Re-reading secrets must reach the containers: the driver is consulted only
+  # when they start. So when this unit runs again while the stack is up (a
+  # deploy, or a manual `systemctl restart`), bounce the pod. At boot the
+  # sidecar is not active yet — the containers are still waiting for the
+  # marker — so nothing is restarted. The user manager may legitimately be unreachable; failure is
   # ignored (`-` on ExecStartPost).
   bouncePod = pkgs.writeShellScript "${secretsUnit}-bounce-pod" ''
     if ${userSystemctl} is-active --quiet ${name}-ts.service; then
@@ -165,17 +207,17 @@ let
   '';
 
   # Containers start with the user manager (linger), which can be before the
-  # system unit above has written the file. Wait for it, bounded, rather than
-  # let `Restart=` burn through the start-limit before the secrets exist. The
+  # system unit above has created the secrets. Wait for the marker, bounded,
+  # rather than let `Restart=` burn through the start-limit before they exist. The
   # wait is shorter than TimeoutStartSec so the reason is logged by this script
   # instead of systemd reporting a bare timeout.
   secretsWaitSeconds = 120;
   waitForSecrets = pkgs.writeShellScript "${secretsUnit}-wait" ''
     for _ in $(${pkgs.coreutils}/bin/seq ${toString secretsWaitSeconds}); do
-      [ -s ${envFile} ] && exit 0
+      [ -e ${readyFile} ] && exit 0
       ${pkgs.coreutils}/bin/sleep 1
     done
-    echo "ERROR: ${envFile} not written within ${toString secretsWaitSeconds}s; check ${secretsUnit}.service" >&2
+    echo "ERROR: ${readyFile} not written within ${toString secretsWaitSeconds}s; check ${secretsUnit}.service" >&2
     exit 1
   '';
 
@@ -208,7 +250,6 @@ let
   commonContainer = {
     unitConfig = noStartLimit;
     serviceConfig = {
-      EnvironmentFile = "-${envFile}";
       ExecStartPre = [ "${waitForSecrets}" ];
       Restart = "always";
       TimeoutStartSec = secretsWaitSeconds + 180;
@@ -230,14 +271,16 @@ in
         message = "quadlet stack ${name}: tsAuthKeyVar ${tsAuthKeyVar} must be one of secretVars";
       }
       {
-        assertion = builtins.all (v: builtins.elem v (secretVars ++ builtins.attrNames secretAliases)) (
-          app.secretEnv or [ ]
-        );
-        message = "quadlet stack ${name}: app.secretEnv must be a subset of secretVars (and secretAliases)";
+        assertion = builtins.all (v: builtins.elem v secretVars) appSecrets;
+        message = "quadlet stack ${name}: app.secrets must be a subset of secretVars";
       }
       {
-        assertion = builtins.all (v: builtins.elem v secretVars) (builtins.attrValues secretAliases);
-        message = "quadlet stack ${name}: every secretAliases source must be one of secretVars";
+        assertion = !(builtins.elem tsAuthKeyVar appSecrets);
+        message = "quadlet stack ${name}: the sidecar auth key ${tsAuthKeyVar} must not reach the app";
+      }
+      {
+        assertion = builtins.all (v: builtins.elem v appSecrets) (builtins.attrNames secretTargets);
+        message = "quadlet stack ${name}: app.secretTargets keys must be in app.secrets";
       }
       {
         assertion = builtins.all (v: builtins.elem v secretVars) optionalVars;
@@ -282,7 +325,7 @@ in
               "NET_RAW"
             ];
             AddDevice = "/dev/net/tun";
-            Environment = [ tsAuthKeyVar ];
+            Secret = [ (secretLine tsAuthKeyVar tsAuthKeyVar) ];
             Exec = "/bin/sh /ts-start.sh";
           };
         }
@@ -301,22 +344,31 @@ in
           containerConfig = {
             ContainerName = "${name}-app";
             Pod = podUnit.ref;
-            Environment = app.secretEnv or [ ];
+            Secret = map (v: secretLine v (secretTargets.${v} or v)) appSecrets;
           };
         }
-        (builtins.removeAttrs app [ "secretEnv" ])
+        (builtins.removeAttrs app [
+          "secrets"
+          "secretTargets"
+        ])
       ];
     };
 
-    # A *system* unit run as the rootless user, so the file is theirs and 0400. The
-    # BWS token is root-only, so it arrives as a credential, which the system
-    # manager (root) reads before dropping to `User=`, exactly as the compose units
-    # did.
+    # A *system* unit run as the rootless user, so the secrets and their backing
+    # files are theirs. The BWS token is root-only, so it arrives as a credential,
+    # which the system manager (root) reads before dropping to `User=`.
     systemd.services.${secretsUnit} = {
-      description = "Resolve ${scope} secrets from BWS into a tmpfs env file for the ${name} stack";
+      description = "Resolve ${scope} secrets from BWS into podman secrets (tmpfs shell driver) for the ${name} stack";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ];
-      after = [ "network-online.target" ];
+      # The user's runtime directory (XDG_RUNTIME_DIR) is podman's runroot.
+      wants = [
+        "network-online.target"
+        "user@${toString uid}.service"
+      ];
+      after = [
+        "network-online.target"
+        "user@${toString uid}.service"
+      ];
       restartTriggers = [ "${../secretspec.toml}" ];
       path = [
         pkgs.secretspec
@@ -327,18 +379,19 @@ in
         Type = "oneshot";
         RemainAfterExit = true;
         # A boot-time BWS fetch can lose a race with DNS; the containers are
-        # waiting on this file, so retry rather than leave them waiting.
+        # waiting on the marker, so retry rather than leave them waiting.
         Restart = "on-failure";
         RestartSec = "30s";
         User = user;
         Environment = [
           "SECRETSPEC_FILE=${cfg.secretspecManifest}"
           "SECRETSPEC_PROVIDER=bws-service"
+          "XDG_RUNTIME_DIR=/run/user/${toString uid}"
         ];
         LoadCredential = [ "access_token:${cfg.bwsAccessTokenFile}" ];
         RuntimeDirectory = secretsUnit;
         RuntimeDirectoryMode = "0700";
-        ExecStart = "${pkgs.secretspec}/bin/secretspec run -P production -S ${scope} -- ${writeEnv}";
+        ExecStart = "${pkgs.secretspec}/bin/secretspec run -P production -S ${scope} -- ${createSecrets}";
         ExecStartPost = "-${bouncePod}";
       };
     };

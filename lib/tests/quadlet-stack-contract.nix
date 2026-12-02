@@ -31,6 +31,7 @@ let
   stacks = [
     {
       name = "memory";
+      tsKey = "MEMORY_TS_AUTHKEY";
       secrets = [
         "MEMORY_TS_AUTHKEY"
         "MNEMOSYNE_MCP_TOKEN"
@@ -38,6 +39,14 @@ let
     }
     {
       name = "bifrost";
+      tsKey = "BIFROST_TS_AUTHKEY";
+      # Scope entries `required = false`: created with a placeholder when unset.
+      optional = [
+        "DEEPSEEK_API_KEY"
+        "ANTHROPIC_API_KEY"
+        "GEMINI_API_KEY"
+        "SUBQ_API_KEY"
+      ];
       # Its pod waits for the llm-internal bridge, so a failed start retries.
       podRetry = true;
       secrets = [
@@ -58,13 +67,14 @@ let
     }
     {
       name = "openwebui";
+      tsKey = "OPENWEBUI_TS_AUTHKEY";
       secrets = [
         "OPENWEBUI_TS_AUTHKEY"
         "VK_OPENWEBUI"
         "WEBUI_SECRET_KEY"
       ];
       # VK_OPENWEBUI reaches the app under the name Open WebUI reads.
-      passedAs.VK_OPENWEBUI = "OPENAI_API_KEY";
+      target.VK_OPENWEBUI = "OPENAI_API_KEY";
     }
   ];
 
@@ -75,7 +85,24 @@ let
       ts = q.containers."${s.name}-ts";
       app = q.containers."${s.name}-app";
       secretsUnit = cfg.systemd.services."${s.name}-secrets";
-      envFile = "/run/${s.name}-secrets/env";
+      dir = "/run/${s.name}-secrets";
+      ready = "${dir}/ready";
+      # The secrets unit runs `secretspec run ... -- <script>`; the script is the
+      # last word, a store path whose text is what must hold the invariants.
+      createScript = lib.last (lib.splitString " " secretsUnit.serviceConfig.ExecStart);
+      createText = builtins.readFile createScript;
+      createLines = lines createText;
+      waitText = builtins.readFile (
+        lib.removePrefix "ExecStartPre=" (lib.findFirst (l: has "-secrets-wait" l) "" (lines ts.text))
+      );
+      secretName = v: "${s.name}-${v}";
+      targetOf = v: s.target.${v} or v;
+      secretLine = v: "Secret=${secretName v},type=env,target=${targetOf v}";
+      appVars = lib.remove s.tsKey s.secrets;
+      secretLines = text: builtins.filter (l: lib.hasPrefix "Secret=" l) (lines text);
+      sorted = lib.sort (a: b: a < b);
+      # The one line that hands a value to podman: printf into `secret create`.
+      pipeline = builtins.filter (l: has "secret create" l) createLines;
       unitTexts = [
         pod.text
         ts.text
@@ -101,11 +128,40 @@ let
         hasLine "ContainerName=${s.name}-ts" ts.text && hasLine "ContainerName=${s.name}-app" app.text
       ) "container names must stay ${s.name}-ts / ${s.name}-app (podman exporter labels, alerts)")
       (mustHave (hasLine "PodName=${s.name}" pod.text) "pod name must be ${s.name}")
-      # Secrets: names only, from a tmpfs file, never values in unit text.
-      (mustHave (lib.hasPrefix "/run/" envFile) "env file must live on tmpfs")
+      # Secrets are podman secrets (shell driver, backed by tmpfs): the container
+      # gets each one as `Secret=<name>,type=env,target=VAR`, so no value is in
+      # the unit text, in `podman inspect` or in podman's db (docs/adr/0007).
+      (mustHave (lib.hasPrefix "/run/" dir) "secret backing files must live on tmpfs")
       (mustHave (
-        has "EnvironmentFile=-${envFile}" ts.text && has "EnvironmentFile=-${envFile}" app.text
-      ) "both containers must read ${envFile}")
+        !(has "EnvironmentFile=" ts.text) && !(has "EnvironmentFile=" app.text)
+      ) "containers must not read secrets through an EnvironmentFile")
+      (mustHave (
+        secretLines ts.text == [ (secretLine s.tsKey) ]
+      ) "${s.name}-ts must receive exactly its auth key as a podman secret")
+      (mustHave (
+        sorted (secretLines app.text) == sorted (map secretLine appVars)
+      ) "${s.name}-app must receive every non-sidecar secret, and only those, as podman secrets")
+      (mustHave (!(has (secretName s.tsKey) app.text)) "the sidecar auth key must not reach the app")
+      # No secret travels as a plain Environment= (by name or by value): both
+      # would put it in `podman inspect`.
+      (mustHave (
+        !(builtins.any
+          (
+            t:
+            builtins.any (
+              v:
+              builtins.any (n: hasLine "Environment=${n}" t || has "Environment=\"${n}=" t) [
+                v
+                (targetOf v)
+              ]
+            ) s.secrets
+          )
+          [
+            ts.text
+            app.text
+          ]
+        )
+      ) "a secret must not be passed as Environment=")
       (mustHave (
         secretsUnit.serviceConfig.RuntimeDirectory == "${s.name}-secrets"
         && secretsUnit.serviceConfig.RuntimeDirectoryMode == "0700"
@@ -117,14 +173,62 @@ let
       (mustHave (
         !(builtins.any (t: has "tskey-" t) unitTexts)
       ) "an auth key literal appears in quadlet unit text")
-      # Every secret reaches a container by name only (`Environment=NAME`).
-      (mustHave (builtins.all (
-        v:
-        builtins.any (t: hasLine "Environment=${s.passedAs.${v} or v}" t) [
-          ts.text
-          app.text
-        ]
-      ) s.secrets) "each secret variable must be passed through by name to a container")
+      # The creation script: shell driver over tmpfs, `rm -f` as the delete
+      # (a secret whose file vanished at reboot must still be replaceable), a
+      # store that sets its own umask, one secret per variable, marker last.
+      (mustHave
+        (has "secret create" createText && has "--driver shell" createText && has "secret rm" createText)
+        "${s.name}-secrets must create podman secrets with the shell driver, removing any previous one first"
+      )
+      (mustHave (has "delete=$coreutils/rm -f " createText) "the shell driver's delete must be `rm -f`")
+      (mustHave (
+        has "list=" createText && has "lookup=" createText && has "store=" createText
+      ) "the shell driver needs list, lookup and store commands")
+      (mustHave (has "store=umask 077 && " createText) "the driver's store command must set its own umask (the script's does not reach it)")
+      (mustHave (has "${dir}/data" createText) "the driver must be backed by ${dir}/data")
+      (mustHave (builtins.all
+        (
+          v:
+          builtins.elem "create ${secretName v} ${v}${lib.optionalString (builtins.elem v (s.optional or [ ])) " optional"}" createLines
+        )
+        s.secrets
+      ) "${s.name}-secrets must create `${s.name}-<VAR>` for every variable, optional ones flagged")
+      # Values reach podman on stdin only: exactly one line runs `secret create`,
+      # it is `printf '%s' "$val" | podman secret create ... "$1" -`, and its
+      # arguments never expand a value.
+      (mustHave
+        (
+          builtins.length pipeline == 1
+          &&
+            builtins.match "[ ]*printf '%s' \"\\$val\" \\| /nix/store/[^ ]+/bin/podman secret create --driver shell --driver-opts \"\\$driver_opts\" \"\\$1\" - > /dev/null" (
+              builtins.head pipeline
+            ) != null
+        )
+        "values must reach `podman secret create` on stdin: printf '%s' \"$val\" | podman secret create ... \"$1\" -"
+      )
+      (mustHave (
+        builtins.length (builtins.filter (l: has "printf" l) createLines) == 1
+        && !(builtins.any (l: has "echo" l || has "set -x" l || has "set -o xtrace" l) createLines)
+      ) "the create script must not echo, trace or printf a value anywhere else")
+      (mustHave (
+        !(has "--secret" createText)
+        && !(builtins.any (l: has "podman" l && has "$val" l && !(has "printf" l)) createLines)
+      ) "a secret value must never be a podman argument")
+      (mustHave (
+        !(builtins.any (t: has "tskey-" t) [ createText ])
+      ) "an auth key literal appears in the secrets script")
+      (mustHave (
+        let
+          afterLastCreate = lib.last (lib.splitString "\ncreate " createText);
+        in
+        has "touch ${ready}" afterLastCreate
+      ) "the readiness marker must be written after the last secret is created")
+      (mustHave (
+        has ready waitText && !(has "/env" waitText)
+      ) "containers must wait for the readiness marker ${ready}")
+      (mustHave (
+        (s.optional or [ ]) == [ ] || has "[ -n \"$val\" ] || val=unset" createText
+      ) "unset optional variables must get the placeholder (podman rejects empty secrets)")
       # Restart semantics: bare `podman restart` makes systemd see the main
       # process exit, and on-failure would not bring it back.
       (mustHave (
@@ -133,7 +237,7 @@ let
       # The wait for the secrets file is bounded and shorter than the start timeout.
       (mustHave (
         has "-secrets-wait" ts.text && has "-secrets-wait" app.text
-      ) "both containers must wait (bounded) for the secrets file")
+      ) "both containers must wait (bounded) for the secrets")
       (mustHave (
         hasLine "TimeoutStartSec=300" ts.text && hasLine "TimeoutStartSec=300" app.text
       ) "containers must set an explicit TimeoutStartSec above the 120s secrets wait")
@@ -238,7 +342,6 @@ let
       ownerUid = toString cfg.users.users.${owner}.uid;
       # `has` cannot take a string that carries store-path context.
       configJson = builtins.unsafeDiscardStringContext "${../../compose/llm/bifrost-config.json}";
-      secrets = (builtins.head (builtins.filter (s: s.name == "bifrost") stacks)).secrets;
       mustHave = ok: msg: { inherit ok msg; };
     in
     [
@@ -268,12 +371,6 @@ let
       (mustHave (has "Volume=${configJson}:/app/data/config.json:ro" app.text) "config.json must be mounted read-only from the store")
       (mustHave (hasLine "Environment=\"APP_HOST=127.0.0.1\"" app.text) "bifrost-app must bind loopback only")
       (mustHave (hasLine "Environment=\"APP_PORT=8080\"" app.text) "bifrost-app must listen on 8080")
-      (mustHave (
-        !(has "Environment=BIFROST_TS_AUTHKEY" app.text)
-      ) "the sidecar auth key must not reach the app")
-      (mustHave (builtins.all (v: hasLine "Environment=${v}" app.text) (
-        lib.remove "BIFROST_TS_AUTHKEY" secrets
-      )) "the app must receive every other bifrost secret by name")
       # Maintenance: stops/starts the app through the user manager, never the
       # deleted compose unit, and still restores ownership.
       (mustHave (

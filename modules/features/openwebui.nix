@@ -44,16 +44,16 @@ _: {
         # address is pinned in the pod's /etc/hosts (on the POD: podman rejects
         # add-host on a member). If `ai` is re-keyed, update gatewayAddr; the
         # failure is a hard connection error. Why: ADR 0007, Open WebUI section.
-        secretAliases.OPENAI_API_KEY = "VK_OPENWEBUI";
         podConfig.AddHost = "${gatewayHost}:${gatewayAddr}";
         app = {
           # Open WebUI sends VK_OPENWEBUI as the bearer key (BOX-199, parent
           # BOX-149): the gateway records it as `virtual_key_name: openwebui`.
           # It is an attribution label, not authorization (BOX-193 owns that).
-          secretEnv = [
-            "OPENAI_API_KEY"
+          secrets = [
+            "VK_OPENWEBUI"
             "WEBUI_SECRET_KEY"
           ];
+          secretTargets.VK_OPENWEBUI = "OPENAI_API_KEY";
           containerConfig = {
             # Pinned by digest to the image lumquat was running: the `:main`
             # build of commit ecd48e2, the source of release v0.10.2. The
