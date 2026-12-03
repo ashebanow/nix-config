@@ -2,15 +2,24 @@
 # reachable from other machines.
 #
 # Two roles, in two deferred modules. They are layers, not alternatives: the
-# client is a prerequisite for the server, and on macOS it is the whole story.
+# client is a prerequisite for the server. Both are Linux-only.
 #
 #   rex-client   Home Manager. programs.rex: the `rex` command, the xterm-rex
-#                terminfo entry, and the ssh guard. On macOS the Rex app runs
-#                the server, so nothing else applies there.
+#                terminfo entry, and the ssh guard.
 #
 #   rex-server   NixOS. services.rex.enable: one server for this host's own
 #                account, published through Rex's OWN tailnet node (tsnet) as
 #                https://<host>-rex.<tailnet>.ts.net.
+#
+# ## Why nothing is installed on macOS (BOX-340)
+#
+# The Rex app provides both halves there: it runs the server, and it ships the
+# version-matched CLI (Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex),
+# which it puts on PATH in the shells it spawns. A Nix-installed copy would be a
+# second client built from the Linux-oriented `rex` input, costing evaluation
+# and builds for nothing. So rex-client is inert on Darwin by construction: it
+# neither imports the flake's module nor reads `my.rexClient`, which means a
+# Darwin host that sets the flag gets nothing rather than a stray install.
 #
 # Both NixOS hosts run the same shape — lumquat serves `podman`, yuzu serves
 # `ashebanow` — because on a single-operator tailnet the useful distinction is
@@ -68,30 +77,45 @@
     {
       lib,
       config,
+      # Home Manager's OS integration passes this as a special arg ("nixos" or
+      # "darwin"); the standalone homeConfig does not, and is Linux-only. Being a
+      # special arg rather than `config`, it can gate `imports` without the
+      # recursion described in the notes above.
+      osClass ? null,
       ...
     }:
+    let
+      onDarwin = osClass == "darwin";
+    in
     {
-      imports = [ inputs.rex.homeManagerModules.default ];
+      # Not importing on Darwin is what keeps the `rex` input from being
+      # evaluated or fetched for the Macs at all.
+      imports = lib.optional (!onDarwin) inputs.rex.homeManagerModules.default;
 
-      config = lib.mkIf config.my.rexClient {
-        programs.rex.enable = true;
+      # optionalAttrs, not mkIf: without the import above, programs.rex is not
+      # declared on Darwin, so the definition must vanish rather than be
+      # disabled.
+      config = lib.optionalAttrs (!onDarwin) (
+        lib.mkIf config.my.rexClient {
+          programs.rex.enable = true;
 
-        # Deliberately not set:
-        #
-        # * services.rex (the personal user server). A host that must be
-        #   attachable from elsewhere runs the NixOS `my.rexServer` instead,
-        #   which survives logout and reuses the system tailscaled; a second
-        #   per-account server on the same socket would just be a second answer
-        #   to the same question. On the Macs there is no systemd at all.
-        # * programs.rex.config — ~/.config/rex/init.lua stays hand-managed
-        #   until there is a keybinding set worth declaring.
-        #
-        # programs.ssh.enable is also not set here: the Rex modules add their
-        # guard to `programs.ssh.includes`, and ~/.ssh/config is chezmoi's on
-        # these hosts. Setting it would have Home Manager and chezmoi write the
-        # same file in turn. The module prints a warning instead; the dotfiles
-        # repo carries the guard. See docs/rex.md.
-      };
+          # Deliberately not set:
+          #
+          # * services.rex (the personal user server). A host that must be
+          #   attachable from elsewhere runs the NixOS `my.rexServer` instead,
+          #   which survives logout and reuses the system tailscaled; a second
+          #   per-account server on the same socket would just be a second answer
+          #   to the same question.
+          # * programs.rex.config — ~/.config/rex/init.lua stays hand-managed
+          #   until there is a keybinding set worth declaring.
+          #
+          # programs.ssh.enable is also not set here: the Rex modules add their
+          # guard to `programs.ssh.includes`, and ~/.ssh/config is chezmoi's on
+          # these hosts. Setting it would have Home Manager and chezmoi write the
+          # same file in turn. The module prints a warning instead; the dotfiles
+          # repo carries the guard. See docs/rex.md.
+        }
+      );
     };
 
   my.modules.nixos.rex-server =
