@@ -14,9 +14,9 @@ name: format
 # through flake.lock like any other input.
 #
 # treefmt walks *git-tracked* files, so this checks exactly what is committed
-# in the PR, and `--fail-on-change` makes the run fail rather than silently
-# reformat. The fix on a failure is `just fmt`, which runs the same formatter
-# in the dev shell.
+# in the PR. `--ci` is treefmt's CI mode — no evaluation cache, plus
+# --fail-on-change, so the job fails instead of silently rewriting. The fix on
+# a failure is `just fmt`, which runs the same formatter in the dev shell.
 on:
   pull_request:
   push:
@@ -42,7 +42,7 @@ jobs:
       # Only the repository's own substituters and keys: the flake's
       # `cache.flakehub.com` entry needs credentials this job does not have.
       - name: Check formatting
-        run: nix fmt -- --fail-on-change --no-cache
+        run: nix fmt -- --ci
 
       - name: Explain a failure
         if: failure()
