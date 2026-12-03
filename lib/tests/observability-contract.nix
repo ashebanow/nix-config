@@ -1799,6 +1799,14 @@ let
   };
   journalUploadScoped =
     cfg: builtins.match ".*--(system|user)([[:space:]=].*)?" (journalUploadExecStartOf cfg) != null;
+  # VictoriaLogs' journald stream fields, as the flag on its ExecStart sets
+  # them (`[ ]` when the flag is absent, i.e. upstream's default). Setting the
+  # flag *replaces* the default, so the upstream three must still be listed.
+  journaldStreamFields =
+    let
+      m = builtins.match ".*-journald\\.streamFields=([^ ']+).*" victorialogsExecStart;
+    in
+    if m == null then [ ] else lib.splitString "," (builtins.head m);
   journalUploadScopedHosts = builtins.attrNames (
     lib.filterAttrs (_: journalUploadScoped) journalUploadHosts
   );
@@ -1807,7 +1815,7 @@ let
   #
   # Each entry says what broke and what is affected. They are collected in one
   # list so the gate can report every failure at once rather than the first.
-  assertions = [
+  assertions =  [
     # Seam 1 — a feature declares a source, the agent scrapes it.
     {
       assertion = builtins.elem "node" jobNames;
@@ -3238,6 +3246,16 @@ let
       assertion = journalUploadScopedHosts == [ ];
       message = "systemd-journal-upload on ${lib.concatStringsSep ", " journalUploadScopedHosts} runs with --system or --user. Quadlet containers log to the podman user's journal and system units to the system journal; either flag silently stops shipping one of them to VictoriaLogs.";
     }
+    {
+      assertion =
+        lib.sort lib.lessThan journaldStreamFields == [
+          "_HOSTNAME"
+          "_MACHINE_ID"
+          "_SYSTEMD_UNIT"
+          "_SYSTEMD_USER_UNIT"
+        ];
+      message = "VictoriaLogs' -journald.streamFields is ${builtins.toJSON journaldStreamFields}, not upstream's _MACHINE_ID,_HOSTNAME,_SYSTEMD_UNIT plus _SYSTEMD_USER_UNIT. Without the user unit every quadlet container shares the one `user@1001.service` stream; without one of the upstream three, system units' logs collapse together.";
+    }
   ]
   ++ box365Dashboards.assertions
   # BOX-365 (stack-alerts)
@@ -3398,6 +3416,7 @@ let
     # ── BOX-365 (logs-docs) output ──
     composeScanSources = builtins.attrNames composeScanSources;
     staleComposeHits = staleComposeHits;
+    journaldStreamFields = journaldStreamFields;
     journalUploadExecStart = builtins.mapAttrs (_: journalUploadExecStartOf) journalUploadHosts;
 
     # ── The gate ──
