@@ -2032,6 +2032,8 @@ let
           "generic.0.yaml"
           "generic.1.yaml"
           "lumquat-bifrost.0.yaml"
+          # BOX-365: the stack helper's generated container/probe rules.
+          "lumquat-bifrost.1.yaml"
           "lumquat-llm.0.yaml"
           "lumquat-memory.0.yaml"
           "lumquat-openwebui.0.yaml"
@@ -3125,7 +3127,47 @@ let
 
     # ── BOX-365 (dashboards) ──
   ]
-  ++ box365Dashboards.assertions;
+  ++ box365Dashboards.assertions
+  # BOX-365 (stack-alerts)
+  #
+  # The sidecar stacks' container and end-to-end alerts are generated per stack
+  # on lumquat (lib/tailscale-sidecar-stack.nix). What matters on this side is
+  # that they reach calamansi's vmalert, and that the probes feeding them are
+  # real units on lumquat. The rule *contents* are asserted in
+  # lib/tests/quadlet-stack-contract.nix, next to the stacks.
+  ++ (
+    let
+      stackNames = [
+        "memory"
+        "bifrost"
+        "openwebui"
+      ];
+      groupsIn =
+        entry:
+        let
+          text = builtins.readFile entry.path;
+        in
+        # Hand-written YAML files are not JSON; only the generated ones parse.
+        if lib.hasPrefix "{" text then map (g: g.name) (builtins.fromJSON text).groups else [ ];
+      gatheredGroups = lib.concatMap groupsIn (
+        builtins.filter (e: lib.hasPrefix "lumquat-" e.name) committedRuleEntries
+      );
+    in
+    lib.concatMap (s: [
+      {
+        assertion = builtins.elem "quadlet-stack-${s}" gatheredGroups;
+        message = "BOX-365: the generated quadlet-stack-${s} rule group does not reach calamansi's vmalert rule directory.";
+      }
+      {
+        assertion =
+          lumquat.systemd.services ? "textfile-check-quadlet-stack-probe-${s}"
+          && lumquat.systemd.timers ? "textfile-check-quadlet-stack-probe-${s}";
+        message = "BOX-365: lumquat has no textfile-check-quadlet-stack-probe-${s} service and timer; QuadletStackUnreachable for ${s} would have no data.";
+      }
+    ]) stackNames
+  )
+  # end BOX-365 (stack-alerts)
+  ;
 
   failures = map (a: a.message) (builtins.filter (a: !a.assertion) assertions);
 
