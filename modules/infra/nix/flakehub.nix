@@ -37,7 +37,7 @@
         ExecStart = "${
           inputs.determinate.packages.${pkgs.stdenv.system}.default
         }/bin/determinate-nixd auth login token --token-file /run/secrets/flakehub-token";
-        # Token may be rotated between switches; retry hourly until OK.
+        # Retry hourly, e.g. after BWS was unreachable at boot.
         Restart = "on-failure";
         RestartSec = "1h";
       };
@@ -45,8 +45,9 @@
       # cache keeps authenticating without manual steps. restartTriggers fires
       # when any listed path's mtime is newer than the last start — a rebuilt
       # store path always has a fresh mtime, an unchanged one does not. Token
-      # rotation is picked up at next boot (host-secrets-populate rewrites the
-      # file) or via the hourly failure retry.
+      # rotation is picked up only at next boot, or by restarting
+      # host-secrets-populate (it rewrites the file) and then this unit; the
+      # hourly retry rereads the same stale file. docs/runbooks/secret-rotation.md.
       restartTriggers = [
         config.nix.package
         inputs.determinate.packages.${pkgs.stdenv.system}.default
