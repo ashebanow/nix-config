@@ -21,10 +21,9 @@ _: {
   my.cliBuildEssentials = true;
   my.cliTools = true;
 
-  # Rex client only (BOX-292). The Rex app runs the server on macOS, so the
-  # home-manager services.rex (a systemd user unit) never applies here — see
-  # modules/features/rex.nix.
-  my.rexClient = true;
+  # No my.rexClient (BOX-340): the Rex app provides both the server and the
+  # CLI on macOS, so a Nix-installed copy is redundant — and the Home Manager
+  # fragment ignores the flag on Darwin anyway. See modules/features/rex.nix.
 
   # Capability flags — enable topical GUI app modules. Priority order
   # for macOS apps is nix > Homebrew cask > Mac App Store; these used

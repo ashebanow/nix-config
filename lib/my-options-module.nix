@@ -1009,7 +1009,8 @@
     # alternatives (see modules/features/rex.nix):
     #
     #   my.rexClient  Home Manager. The `rex` command, the xterm-rex terminfo
-    #                 entry and the ssh guard for one account.
+    #                 entry and the ssh guard for one account. Linux only; the
+    #                 Rex app covers macOS.
     #   my.rexServer  NixOS. A server for this host's own account, reachable
     #                 from other tailnet machines through Rex's own tsnet node.
     #
@@ -1028,7 +1029,8 @@
         Install the Rex client for this account (programs.rex): the `rex`
         command, Rex's terminfo entry in ~/.terminfo, and its ssh guard.
 
-        The whole story on macOS, where the Rex app runs the server itself.
+        Linux only: ignored on Darwin, where the Rex app provides both the
+        server and the CLI.
       '';
     };
     rexServer = lib.mkOption {

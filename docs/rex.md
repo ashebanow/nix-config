@@ -1,7 +1,8 @@
 # Rex — the terminal multiplexer
 
 Two roles, in two scopes. They are layers, not alternatives: the client is a
-prerequisite for the server, and on macOS it is the whole story.
+prerequisite for the server. Both are Linux-only — on macOS the Rex **app** is
+the whole story.
 
 | Role | Scope | Flag | What it is |
 | --- | --- | --- | --- |
@@ -12,7 +13,18 @@ prerequisite for the server, and on macOS it is the whole story.
 | --- | --- | --- | --- |
 | lumquat | via `installClient` | `my.rexServer` as `podman` | `lumquat-rex` |
 | yuzu | `my.rexClient` | `my.rexServer` as `ashebanow` | `yuzu-rex` |
-| bergamot, miraclemax | `my.rexClient` | none — the Rex **app** runs it | `<host>-rex` |
+| bergamot, miraclemax | none — the Rex **app** ships it | none — the Rex **app** runs it | `<host>-rex` |
+
+### Why the Macs get nothing from Nix
+
+The Rex app provides both halves on macOS: it runs the server, and it ships
+the version-matched CLI at
+`/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex`,
+which it puts on `PATH` in the shells it spawns. A Nix-installed client would
+be a redundant second copy, and it was the only reason a Darwin host ever
+evaluated or built the `rex` flake input. So the Home Manager fragment is inert
+on Darwin by construction: setting `my.rexClient` on a Mac does nothing.
+Installing the app itself stays manual — it has no Homebrew cask (BOX-340).
 
 ## Connecting
 
@@ -151,10 +163,11 @@ through `installClient`.
 
 ## ssh guard on the macs
 
-`programs.rex` adds the guard through `programs.ssh.includes`, which requires
-`programs.ssh.enable`. That is **not** enabled on any host here: `~/.ssh/config`
-is chezmoi's, and turning `programs.ssh` on would have Home Manager and chezmoi
-write the same file in turn. The module prints a warning instead.
+Nix installs nothing Rex-related on the Macs, so the guard there can only come
+from the dotfiles. (Where `programs.rex` does run, it adds the guard through
+`programs.ssh.includes`, which requires `programs.ssh.enable` — not enabled on
+any host here, because `~/.ssh/config` is chezmoi's and Home Manager and chezmoi
+would write the same file in turn. The module prints a warning instead.)
 
 Until the dotfiles repo carries the guard, ssh from a Rex terminal on a Mac
 forwards `TERM=xterm-rex` to hosts that may not know it. The fix belongs in
@@ -164,7 +177,8 @@ forwards `TERM=xterm-rex` to hosts that may not know it. The fix belongs in
 Include ~/.config/rex/ssh_config
 ```
 
-plus a one-time `rex terminfo setup` to write `~/.config/rex/ssh_config`. Yuzu
+plus a one-time `rex terminfo setup` (using the app's bundled `rex`) to write
+`~/.config/rex/ssh_config`. Yuzu
 and lumquat are unaffected — their guard comes from the NixOS module.
 
 ## Other services stay on Serve
