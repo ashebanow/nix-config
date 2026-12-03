@@ -203,9 +203,20 @@
           # inherit it too, so `rex` in a pane still finds this server. Without
           # REX_RUNTIME_DIR a client would fall back to $XDG_RUNTIME_DIR/rex
           # and start a second, empty server there.
-          environment.XDG_RUNTIME_DIR = "/run/user/${
-            toString config.users.users.${config.my.rexServerUser}.uid
-          }";
+          #
+          # Only a PINNED uid can be pasted into this path: the setting is
+          # evaluated before users are allocated, so an account without an
+          # explicit uid reads as null here and the string would be
+          # "/run/user/null". Where the uid is not pinned, the module's own
+          # /run/rex is left in place — the rootless-podman problem this fixes
+          # only exists on an account that has a pinned uid and a runtime dir
+          # already (lumquat's podman). Pinning a desktop account's uid is the
+          # one change that must not be made incidentally: it stays whatever
+          # the installer allocated, so a reinstall can legitimately differ and
+          # a hardcoded value would collide with the live account.
+          environment = lib.mkIf (config.users.users.${config.my.rexServerUser}.uid != null) {
+            XDG_RUNTIME_DIR = "/run/user/${toString config.users.users.${config.my.rexServerUser}.uid}";
+          };
         };
 
         # Group for local socket access. Creating it here rather than relying on
@@ -258,9 +269,14 @@
             assertion = config.my.rexServerUser != "";
             message = "my.rexServer is enabled but my.rexServerUser is empty — set it to the account whose sessions the server should serve.";
           }
+          # The account must exist. An unpinned uid is NOT an error: the
+          # XDG_RUNTIME_DIR override above is skipped for it, leaving the
+          # module's /run/rex, so the server still starts. Only hosts whose
+          # account pins a uid (lumquat's podman) get the /run/user/<uid>
+          # fix, which is the case it was written for.
           {
-            assertion = config.users.users.${config.my.rexServerUser}.uid != null;
-            message = "my.rexServer needs a pinned uid for my.rexServerUser: the server sets XDG_RUNTIME_DIR to /run/user/<uid> for its terminals.";
+            assertion = config.users.users ? ${config.my.rexServerUser};
+            message = "my.rexServer is enabled but my.rexServerUser (${config.my.rexServerUser}) is not a declared account.";
           }
         ];
       };
