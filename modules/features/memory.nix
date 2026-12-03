@@ -93,6 +93,8 @@ _: {
         exit 1
       '';
 
+      podman = "${config.virtualisation.podman.package}/bin/podman";
+
       # SQLite runs inside memory-app, never as the host user. The database
       # belongs to the container's user (a subuid on the host), and a host-side
       # sqlite3 that opens it while the app is down creates -wal/-shm owned by
@@ -100,7 +102,7 @@ _: {
       # database"). That crash-looped memory-app on 2026-12-01. The image has
       # python3, not the sqlite3 CLI. Runs as `podman`, so XDG_RUNTIME_DIR must
       # point at its podman.
-      inApp = "${config.virtualisation.podman.package}/bin/podman exec memory-app python3 -c";
+      inApp = "${podman} exec memory-app python3 -c";
       userRuntimeDir = "XDG_RUNTIME_DIR=/run/user/${toString stack.uid}";
 
       # End-to-end health check script. Runs via `secretspec run -S memory`,
@@ -160,6 +162,7 @@ _: {
 
         # Write test memory
         TEST_CONTENT="health-check-ping-$TIMESTAMP"
+        REMEMBER_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
         eval "$MCP -d '{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"mnemosyne_remember\",\"arguments\":{\"content\":\"$TEST_CONTENT\",\"source\":\"health-check\"}},\"id\":2}'" >/dev/null 2>&1 || true
         # Wait for remember response on SSE stream
         for i in $(seq 1 10); do
@@ -184,7 +187,26 @@ _: {
           exit 1
         fi
 
-        log "PASS: integrity OK, MCP functional, write/recall verified"
+        # 4. The test memory was embedded. Plain recall works without
+        # embeddings, so a broken embedding write is otherwise silent: BOX-360
+        # logged "embedding storage failed" on every remember for days while
+        # this check passed. Checks both the row and the warning, because the
+        # legacy dual-write can fill memory_embeddings after the BEAM write fails.
+        EMBEDDED=$(${inApp} "import sqlite3,sys; print(sqlite3.connect('/data/mnemosyne.db').execute('SELECT count(*) FROM working_memory w JOIN memory_embeddings e ON e.memory_id = w.id WHERE w.content = ?', (sys.argv[1],)).fetchone()[0])" "$TEST_CONTENT" 2>/dev/null || echo 0)
+        if [ "$EMBEDDED" = "0" ]; then
+          log "FAIL: Test memory has no embedding"
+          exit 1
+        fi
+        # Fetched on its own line so a failing `podman logs` trips the ERR trap
+        # rather than feeding its error text to grep and passing as 0 matches.
+        APP_LOGS=$(${podman} logs --since "$REMEMBER_START" memory-app 2>&1)
+        EMBED_ERRORS=$(grep -c "embedding storage failed" <<<"$APP_LOGS" || true)
+        if [ "$EMBED_ERRORS" != "0" ]; then
+          log "FAIL: memory-app logged $EMBED_ERRORS embedding storage failure(s) since $REMEMBER_START"
+          exit 1
+        fi
+
+        log "PASS: integrity OK, MCP functional, write/recall verified, embedding stored"
 
         # Reset consecutive failures
         echo 0 > "$FAILURES_FILE"
