@@ -85,6 +85,14 @@ zstdcat $f | jq -c 'select(.CONTAINER_NAME == "bifrost-app") | {_time, _msg}' | 
 zstdcat $f | jq -s -c 'sort_by(._time)[] | {_time, _HOSTNAME, _msg}' | tail     # by time (loads the day into memory)
 ```
 
+Pick a container by `CONTAINER_NAME`, not by unit. The tailscale-sidecar
+stacks' containers run as the `podman` user, so every one of them has
+`_SYSTEMD_UNIT` = `user@1001.service`. Since the quadlet migration (BOX-361,
+2026-12-02) the per-container unit is in `_SYSTEMD_USER_UNIT`
+(`bifrost-app.service`); before it, and for a container restarted by hand
+since, that field is a transient `podman-<pid>.scope`. `CONTAINER_NAME` is the
+one filter that works across both.
+
 Many days with DuckDB (`nix shell nixpkgs#duckdb`):
 
 ```sql

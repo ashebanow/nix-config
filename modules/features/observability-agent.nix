@@ -63,6 +63,19 @@
 #     and no allowlist — an allowlist is the thing that would make a new service
 #     silently unmonitored.
 #
+# "The whole journal" includes the rootless containers (BOX-365). The quadlet
+# stacks run as user units in the `podman` user's manager, so conmon writes
+# their output under `user@1001.service` and journald files it in that user's
+# journal file, not `system.journal`. The uploader reads every journal file
+# because it runs with neither `--system` nor `--user`; the contract test fails
+# if an ExecStart override adds either. In VictoriaLogs such a line carries
+# `_SYSTEMD_UNIT=user@1001.service` (one stream for all of them),
+# `_SYSTEMD_USER_UNIT=<container>.service`, and `CONTAINER_NAME` and
+# `SYSLOG_IDENTIFIER` set to the container name. Filter on `CONTAINER_NAME`: a
+# container started by hand (`podman restart`) logs under a transient
+# `podman-<pid>.scope` user unit instead of its service, and so did every
+# compose-era container (they never carried `<stack>-compose.service`).
+#
 # NOT covered here: the UniFi gateway and storage2, which send CEF syslog over
 # the network rather than writing to any journal (BOX-335).
 _: {
