@@ -761,11 +761,16 @@ let
   ) featureDashboardQueries;
   # A regex rather than a literal since BOX-365: the selector may carry more
   # matchers after `job="podman"` (the pod-infra filter), but must still be the
-  # per-name max fed to a subquery.
+  # per-name max fed to a subquery. Matched per line, because Nix's regex `.`
+  # does not cross a newline and the rule file is multi-line; the shape itself
+  # always sits on one line.
   hasPerNameRestartShape =
     text:
-    builtins.match "(.|\n)*${lib.escapeRegex ''changes_prometheus(max by (instance, name) (podman_container_started_seconds{job="podman"''}[^}]*\\}\\)\\[(.|\n)*" text
-    != null;
+    builtins.any (
+      line:
+      builtins.match ".*${lib.escapeRegex ''changes_prometheus(max by (instance, name) (podman_container_started_seconds{job="podman"''}[^}]*[}][)][[].*" line
+      != null
+    ) (lib.splitString "\n" text);
 
   # Every uid Grafana will actually provision: one per file in the provider
   # directory, prebuilts included. The vendored VictoriaMetrics dashboards
@@ -1621,7 +1626,7 @@ let
       stateHistory = containersPanel "Container state history";
       podsStat = containersPanel "Pods";
 
-      # The ContainerCrashLooping rule's text, up to the next rule.
+      # The ContainerCrashLooping rule's text, up to its labels (the expression alone).
       crashLoopRule =
         let
           after = lib.splitString "- alert: ContainerCrashLooping\n" llmRulesText;
@@ -1629,7 +1634,7 @@ let
         if builtins.length after < 2 then
           ""
         else
-          builtins.head (lib.splitString "- alert:" (builtins.elemAt after 1));
+          builtins.head (lib.splitString "labels:" (builtins.elemAt after 1));
 
       # The infra filter is a name convention; it is only sound while no
       # container we run is *named* like an infra container.
