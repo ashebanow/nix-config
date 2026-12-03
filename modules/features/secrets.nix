@@ -44,7 +44,13 @@ _: {
         ${pkgs.secretspec}/bin/secretspec run -P production -S host-${config.my.hostName} -- \
           ${pkgs.bash}/bin/bash ${populate} host ${tailscaleVar} ${lib.optionalString config.my.rexServer rexTailscaleVar}
         ${pkgs.secretspec}/bin/secretspec run -P production -S dev -- \
-          ${pkgs.bash}/bin/bash ${populate} dev ${config.my.baseUsername}
+          ${pkgs.bash}/bin/bash ${populate} dev ${config.my.baseUsername} ${lib.boolToString config.my.desktop}
+        ${lib.optionalString config.my.desktop ''
+          # Desktop hosts only: the git signing key lives in its own scope so a
+          # headless server never asks BWS for it. See modules/features/git-signing.nix.
+          ${pkgs.secretspec}/bin/secretspec run -P production -S desktop -- \
+            ${pkgs.bash}/bin/bash ${populate} desktop ${config.my.baseUsername}
+        ''}
       '';
     in
     {

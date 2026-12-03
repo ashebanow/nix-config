@@ -410,6 +410,53 @@ secrets-check reason="operator: manual manifest check":
 provision host address branch="main":
     scripts/provision-host.sh --host {{host}} --address {{address}} --branch {{branch}}
 
+# Re-resolve BWS -> the file-backed secrets in /run/secrets, then re-login the
+# things that cache those values at boot:
+#
+#   host-secrets-populate  rewrites /run/secrets/{tailscale-auth-key,
+#                          rex-tailscale-auth-key,flakehub-token,linear-api-key,
+#                          vk-pi,vk-gate,bifrost-admin-password} and, on a
+#                          desktop, git-signing-key
+#   flakehub-nixd-auth     hands the fresh flakehub-token to determinate-nixd
+#   git-ssh-signing-key    (user unit) re-loads the signing key into the agent
+#
+# This is the fix when a value was rotated in BWS but the host is still using
+# the stale copy (e.g. `just switch` failing on cache.flakehub.com auth).
+#
+# Both units only run at boot, or when their restartTriggers (nixd / secretspec
+# manifest) change, so a mid-session token rotation never lands on its own.
+# Restarting host-secrets-populate is the supported path — do NOT run
+# scripts/populate-host-secrets.sh as the operator user: it writes root-owned
+# files in /run/secrets and fails with "Permission denied".
+#
+# Needs passwordless sudo (restart only). No BWS_ACCESS_TOKEN is needed: the
+# unit reads the access token itself from /var/lib/secrets/bws-access-token.
+[group('secrets')]
+secrets-refresh:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    host="$(hostname -s)"
+    echo "Refreshing file-backed secrets from BWS on $host ..."
+    sudo systemctl restart host-secrets-populate
+    # flakehub-nixd-auth is only enabled where determinate is; skip cleanly
+    # on hosts that do not have it rather than failing the recipe.
+    if systemctl list-unit-files flakehub-nixd-auth.service >/dev/null 2>&1 \
+      && [[ "$(systemctl show -p LoadState --value flakehub-nixd-auth.service)" != "not-found" ]]; then
+        sudo systemctl restart flakehub-nixd-auth
+    else
+        echo "flakehub-nixd-auth not present on $host — skipping"
+    fi
+    # A rotated signing key reaches a live session agent only through the user
+    # unit. Best-effort: over SSH there may be no user manager at all, and a
+    # secret refresh must not fail because a login session is not running.
+    if systemd-run --user --quiet true 2>/dev/null; then
+        systemctl --user restart git-ssh-signing-key.service 2>/dev/null || true
+    fi
+    echo
+    echo "Re-verified:"
+    systemctl show -p ActiveState -p Result --value host-secrets-populate | paste -sd' '
+    systemctl show -p ActiveState -p Result --value flakehub-nixd-auth 2>/dev/null | paste -sd' ' || true
+
 # ===== LLM GATEWAY =====
 
 # Run the bifrost reliability gate — the size/duration conditions that made
