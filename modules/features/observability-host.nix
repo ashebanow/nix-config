@@ -253,9 +253,12 @@
         lib.mapAttrsToList (_: host: host.config.my.hostName) agentHosts
       );
 
-      allRules = defaultRules // gatheredRules // {
-        expected-hosts = obs.expectedHostsRuleset expectedHostNames;
-      };
+      allRules =
+        defaultRules
+        // gatheredRules
+        // {
+          expected-hosts = obs.expectedHostsRuleset expectedHostNames;
+        };
 
       # One vmalert instance per `type`, each with its own rule farm and
       # datasource: `metrics` rules are MetricsQL against VictoriaMetrics,

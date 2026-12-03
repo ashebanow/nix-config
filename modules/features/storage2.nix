@@ -473,7 +473,8 @@
         # of 127.0.0.1:9116 has failed" — which names the wrong machine entirely.
         labels.instance = cfg.storage2Address;
       };
-    in    {
+    in
+    {
       config = lib.mkIf (config.my.storage2 && config.my.observabilityHost) {
         # The exporter is an SNMP poller, so it only makes sense on the host
         # that does the polling. ADR 0006: native service, never a container.
