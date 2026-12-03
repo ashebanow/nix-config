@@ -1715,6 +1715,90 @@ let
       ];
     };
 
+  # ── BOX-365 (logs-docs) ─────────────────────────────────────────────
+  #
+  # The tailscale-sidecar stacks left `podman-compose` for quadlet (BOX-361),
+  # so the oneshot `<stack>-compose.service` no longer exists: its containers
+  # are per-container *user* units in the `podman` user's manager (ADR 0007).
+  # A rule, panel, log query or runbook that still names the compose unit
+  # matches nothing and says nothing, which is the failure worth a test.
+  #
+  # What is scanned is what the hosts actually load, not the source tree:
+  # every metrics and logs rule file as rendered for vmalert, every dashboard
+  # as Grafana's provider directory serves it, and the log archive's exporter
+  # script and redactions file as the unit runs them. Runbooks and scripts
+  # are read from the tree (nothing renders them). ADRs and docs/research are
+  # deliberately not scanned: they are the record of how the compose units
+  # worked and must keep naming them.
+  #
+  # The stack names are a literal on purpose: they are the three stacks that
+  # ever had a compose unit. A stack added from now on is born on quadlet, so
+  # the list cannot go stale in the direction that matters.
+  composeStackNames = [
+    "memory"
+    "bifrost"
+    "openwebui"
+  ];
+  # Any `*-compose.service`, plus a bare `<stack>-compose` (as in
+  # `systemctl status memory-compose`). `podman-compose`, `docker-compose`
+  # and the `compose/` source directory are not units and do not match.
+  staleComposeRegex = "[A-Za-z0-9_@.-]+-compose\\.service|(${lib.concatStringsSep "|" composeStackNames})-compose";
+  staleComposeRefsIn =
+    text: map builtins.head (builtins.filter builtins.isList (builtins.split "(${staleComposeRegex})" text));
+
+  # The scanned sources, `<kind>:<name>` -> text, so a failure names the file.
+  composeScanSources =
+    lib.listToAttrs (
+      map (e: lib.nameValuePair "rule:${e.name}" (builtins.readFile e.path)) (
+        committedRuleEntries ++ committedLogRuleEntries
+      )
+    )
+    // lib.listToAttrs (
+      map (
+        f: lib.nameValuePair "dashboard:${f}" (builtins.readFile (dashboardProvider.options.path + "/${f}"))
+      ) dashboardFiles
+    )
+    // {
+      "log-archive:exporter" = builtins.readFile logArchiveService.serviceConfig.ExecStart;
+      "log-archive:redactions" = builtins.readFile logArchiveEnv.LOG_ARCHIVE_REDACTIONS;
+    }
+    // lib.mapAttrs' (f: _: lib.nameValuePair "runbook:${f}" (builtins.readFile ../../docs/runbooks/${f})) (
+      lib.filterAttrs (f: t: t == "regular" && lib.hasSuffix ".md" f) (builtins.readDir ../../docs/runbooks)
+    )
+    // lib.mapAttrs' (f: _: lib.nameValuePair "script:${f}" (builtins.readFile ../../scripts/${f})) (
+      lib.filterAttrs (_: t: t == "regular") (builtins.readDir ../../scripts)
+    );
+  staleComposeHits = lib.filterAttrs (_: refs: refs != [ ]) (
+    builtins.mapAttrs (_: staleComposeRefsIn) composeScanSources
+  );
+
+  # The scanner's own guard: it must flag a planted reference of each shape
+  # and leave the legitimate uses of the word alone, or the scan above could
+  # pass by matching nothing.
+  staleComposePlanted = staleComposeRefsIn "after bifrost-compose.service; systemctl restart openwebui-compose";
+  staleComposeInnocent = staleComposeRefsIn "podman-compose docker-compose compose/llm/bifrost-config.json <compose project>_<volume>";
+
+  # Container logs are now written by conmon under `user@1001.service`, so
+  # journald files them in the *user* journal (`user-1001.journal`), not
+  # `system.journal`. Checked live 2026-12-02: they reach VictoriaLogs with
+  # `_SYSTEMD_UNIT=user@1001.service`, `_SYSTEMD_USER_UNIT=<container>.service`,
+  # `CONTAINER_NAME` and `SYSLOG_IDENTIFIER` set to the container name. They
+  # arrive only because `systemd-journal-upload` runs with neither `--system`
+  # nor `--user`, i.e. reads every journal file. An ExecStart override adding
+  # either flag would drop every quadlet container's logs (or every system
+  # unit's) without an error, so it is asserted against on both hosts.
+  journalUploadExecStartOf =
+    cfg: toString (cfg.systemd.services.systemd-journal-upload.serviceConfig.ExecStart or "");
+  journalUploadScopedHosts = builtins.attrNames (
+    lib.filterAttrs (
+      _: c:
+      builtins.match ".*--(system|user)([[:space:]=].*)?" (journalUploadExecStartOf c) != null
+    ) {
+      lumquat = lumquat;
+      calamansi = hostCfg;
+    }
+  );
+
   # ── Assertions ──────────────────────────────────────────────────────
   #
   # Each entry says what broke and what is affected. They are collected in one
@@ -3125,7 +3209,31 @@ let
       message = "The log export's redactions file does not hold both the built-in list and a pattern declared on lumquat (gathered as lumquat-planted-feature). Feature-declared redactions would be silently ignored.";
     }
 
-    # ── BOX-365 (dashboards) ──
+    # ── BOX-365 (logs-docs) ──────────────────────────────────────────────
+    {
+      assertion =
+        staleComposePlanted == [
+          "bifrost-compose.service"
+          "openwebui-compose"
+        ]
+        && staleComposeInnocent == [ ];
+      message = "The BOX-365 compose-reference scanner no longer flags a planted `bifrost-compose.service` / `openwebui-compose` (got ${builtins.toJSON staleComposePlanted}), or it flags podman-compose/docker-compose/compose/ (got ${builtins.toJSON staleComposeInnocent}). The scan below is not checking what it claims.";
+    }
+    {
+      assertion =
+        builtins.any (lib.hasPrefix "rule:") (builtins.attrNames composeScanSources)
+        && builtins.any (lib.hasPrefix "dashboard:") (builtins.attrNames composeScanSources)
+        && builtins.any (lib.hasPrefix "runbook:") (builtins.attrNames composeScanSources);
+      message = "The BOX-365 compose-reference scan has no rule files, dashboards or runbooks to read, so it passes vacuously.";
+    }
+    {
+      assertion = staleComposeHits == { };
+      message = "These still reference a tailscale-sidecar stack's compose unit, which no longer exists under quadlet (BOX-361; see docs/adr/0007): ${builtins.toJSON staleComposeHits}. Point them at the per-container user units (`systemctl --user -M podman@ status <stack>-app`), the pod (`podman pod ps`), or `CONTAINER_NAME` / `_SYSTEMD_USER_UNIT` for logs.";
+    }
+    {
+      assertion = journalUploadScopedHosts == [ ];
+      message = "systemd-journal-upload on ${lib.concatStringsSep ", " journalUploadScopedHosts} runs with --system or --user. Quadlet containers log to the podman user's journal and system units to the system journal; either flag silently stops shipping one of them to VictoriaLogs.";
+    }
   ]
   ++ box365Dashboards.assertions
   # BOX-365 (stack-alerts)
@@ -3283,6 +3391,13 @@ let
     vmalertLogsExecStart = vmalertLogsExecStart;
     # ── BOX-337 ──
     logExportTest = logExportTestResult;
+    # ── BOX-365 (logs-docs) output ──
+    composeScanSources = builtins.attrNames composeScanSources;
+    staleComposeHits = staleComposeHits;
+    journalUploadExecStart = {
+      lumquat = journalUploadExecStartOf lumquat;
+      calamansi = journalUploadExecStartOf hostCfg;
+    };
 
     # ── The gate ──
     # Printed too, so a reader of the JSON sees the result without checking the
