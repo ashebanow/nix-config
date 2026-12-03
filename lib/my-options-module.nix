@@ -752,6 +752,12 @@
               are copied verbatim into vmalert's rule directory; only their
               names are chosen here (`<ruleset>.<n>.yaml`).
 
+              The one exception is rules *generated* from data, such as the
+              per-stack alerts `lib/tailscale-sidecar-stack.nix` derives from
+              a stack's container list: those are rendered with
+              `builtins.toJSON`. JSON is valid YAML, so vmalert reads them and
+              `vmalert -dryRun` checks them like any other file.
+
               **A malformed file fails the build**, not the service: the
               observability host loads the whole directory into
               `vmalert -dryRun` as part of the derivation's own build.
