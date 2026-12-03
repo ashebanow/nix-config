@@ -1744,7 +1744,8 @@ let
   # and the `compose/` source directory are not units and do not match.
   staleComposeRegex = "[A-Za-z0-9_@.-]+-compose\\.service|(${lib.concatStringsSep "|" composeStackNames})-compose";
   staleComposeRefsIn =
-    text: map builtins.head (builtins.filter builtins.isList (builtins.split "(${staleComposeRegex})" text));
+    text:
+    map builtins.head (builtins.filter builtins.isList (builtins.split "(${staleComposeRegex})" text));
 
   # The scanned sources, `<kind>:<name>` -> text, so a failure names the file.
   composeScanSources =
@@ -1762,11 +1763,14 @@ let
       "log-archive:exporter" = builtins.readFile logArchiveService.serviceConfig.ExecStart;
       "log-archive:redactions" = builtins.readFile logArchiveEnv.LOG_ARCHIVE_REDACTIONS;
     }
-    // lib.mapAttrs' (f: _: lib.nameValuePair "runbook:${f}" (builtins.readFile ../../docs/runbooks/${f})) (
-      lib.filterAttrs (f: t: t == "regular" && lib.hasSuffix ".md" f) (builtins.readDir ../../docs/runbooks)
-    )
-    // lib.mapAttrs' (f: _: lib.nameValuePair "script:${f}" (builtins.readFile ../../scripts/${f})) (
-      lib.filterAttrs (_: t: t == "regular") (builtins.readDir ../../scripts)
+    // treeTexts "runbook" ../../docs/runbooks (lib.hasSuffix ".md")
+    // treeTexts "script" ../../scripts (_: true);
+  # The regular files of one source directory (not recursive) that `keep`
+  # accepts, as `<kind>:<file>` -> text.
+  treeTexts =
+    kind: dir: keep:
+    lib.mapAttrs' (f: _: lib.nameValuePair "${kind}:${f}" (builtins.readFile (dir + "/${f}"))) (
+      lib.filterAttrs (f: t: t == "regular" && keep f) (builtins.readDir dir)
     );
   staleComposeHits = lib.filterAttrs (_: refs: refs != [ ]) (
     builtins.mapAttrs (_: staleComposeRefsIn) composeScanSources
@@ -1789,14 +1793,14 @@ let
   # unit's) without an error, so it is asserted against on both hosts.
   journalUploadExecStartOf =
     cfg: toString (cfg.systemd.services.systemd-journal-upload.serviceConfig.ExecStart or "");
+  journalUploadHosts = {
+    lumquat = lumquat;
+    calamansi = hostCfg;
+  };
+  journalUploadScoped =
+    cfg: builtins.match ".*--(system|user)([[:space:]=].*)?" (journalUploadExecStartOf cfg) != null;
   journalUploadScopedHosts = builtins.attrNames (
-    lib.filterAttrs (
-      _: c:
-      builtins.match ".*--(system|user)([[:space:]=].*)?" (journalUploadExecStartOf c) != null
-    ) {
-      lumquat = lumquat;
-      calamansi = hostCfg;
-    }
+    lib.filterAttrs (_: journalUploadScoped) journalUploadHosts
   );
 
   # ── Assertions ──────────────────────────────────────────────────────
@@ -3394,10 +3398,7 @@ let
     # ── BOX-365 (logs-docs) output ──
     composeScanSources = builtins.attrNames composeScanSources;
     staleComposeHits = staleComposeHits;
-    journalUploadExecStart = {
-      lumquat = journalUploadExecStartOf lumquat;
-      calamansi = journalUploadExecStartOf hostCfg;
-    };
+    journalUploadExecStart = builtins.mapAttrs (_: journalUploadExecStartOf) journalUploadHosts;
 
     # ── The gate ──
     # Printed too, so a reader of the JSON sees the result without checking the
