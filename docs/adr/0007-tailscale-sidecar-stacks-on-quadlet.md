@@ -28,8 +28,11 @@ whenever the sidecar restarts; the namespace no longer needs that.
 
 **Rootless units are user-manager units.** quadlet-nix's `uid` option puts the unit in that
 uid's systemd *user* manager (`systemd.user.*`), not a system service with `User=`. The
-`podman` account already has `linger`, so the manager runs at boot. The uid is pinned in
-`hosts/lumquat/configuration.nix` (it is addressed by number, so it cannot be an allocation).
+`podman` account already has `linger`, so the manager runs at boot. A role account's uid is
+pinned in its host file (it is addressed by number, so it cannot be an allocation): every
+headless server here runs its containers as the `podman` role account and pins 1001, so
+`/run/user/1001` and the rootless subuid mappings are identical on each. A human account is
+deliberately *not* pinned — its uid is whatever the installed system allocated.
 Consequence: system units cannot order against these units. `memory-health-check` and
 `memory-backup` drop their `after`/`requires` on the old compose unit; the health check is end to
 end and fails loudly when the stack is absent.

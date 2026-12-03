@@ -23,8 +23,9 @@
 # keep the app and the sidecar in one namespace.
 #
 # Rootless: units belong to the baseUsername's systemd *user* manager (`uid`),
-# which quadlet-nix generates the units for. The user must have a pinned uid
-# (see hosts/lumquat/configuration.nix) and linger (base.nix).
+# which quadlet-nix generates the units for. That account is a *role* account,
+# so its uid is pinned in its host file (lumquat and calamansi both pin 1001;
+# see the rule in hosts/lumquat/configuration.nix) and it has linger (base.nix).
 #
 # Secrets never enter the store, a unit file, a command line or a persistent
 # disk. `<name>-secrets` runs `secretspec run -S <scope>` and, per variable,

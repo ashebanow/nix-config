@@ -18,6 +18,12 @@
   # Capability flags — enables feature modules via mkIf guards
   my.base = true;
   my.baseUsername = "podman";
+  # Pinned to the same uid lumquat gives its podman account, deliberately: both
+  # are headless servers whose container work runs as this role account, and
+  # keeping the number identical means a path like /run/user/1001 or a rootless
+  # subuid mapping is the same everywhere. See the note in
+  # hosts/lumquat/configuration.nix for why a role account pins its uid at all.
+  users.users.podman.uid = 1001;
   my.baseTimezone = "America/Los_Angeles";
   my.cliProductivityTools = true;
   my.cliSecurityTools = true;

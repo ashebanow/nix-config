@@ -13,6 +13,15 @@
   # Pinned to the uid the account already has on the host (`id -u podman`, read
   # 2026-12-01), which is what NixOS auto-allocated. Rootless quadlet units are
   # addressed by uid (docs/adr/0007), so it must be a value, not an allocation.
+  #
+  # The rule, not just this host: a *role* account — a service identity that owns
+  # processes and never has a login session — must pin its uid, because the
+  # number is an implementation detail of the service rather than a fact about a
+  # person's machine. A human account is left to the installer's allocation
+  # (yuzu's ashebanow), since that number is whatever the installed system got.
+  # Every headless server here uses the podman role account, so they all pin the
+  # same value (1001) and paths like /run/user/1001 mean the same thing on each;
+  # hosts/calamansi/configuration.nix pins the same number for the same reason.
   users.users.podman.uid = 1001;
   my.baseTimezone = "America/Los_Angeles";
   my.cliProductivityTools = true;
