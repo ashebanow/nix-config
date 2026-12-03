@@ -1804,7 +1804,8 @@ let
   # flag *replaces* the default, so the upstream three must still be listed.
   journaldStreamFields =
     let
-      m = builtins.match ".*-journald\\.streamFields=([^ ']+).*" victorialogsExecStart;
+      # ExecStart quotes each argument, so the value stops at a quote.
+      m = builtins.match ".*-journald\\.streamFields=([^ '\"]+).*" victorialogsExecStart;
     in
     if m == null then [ ] else lib.splitString "," (builtins.head m);
   journalUploadScopedHosts = builtins.attrNames (
