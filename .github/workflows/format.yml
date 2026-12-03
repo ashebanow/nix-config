@@ -35,9 +35,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      # Pinned to a commit rather than a tag. Actions are code the CI runner
+      # executes with this repo's token, and a floating major tag can be moved
+      # to any commit upstream likes; the SHA is what makes an upgrade here an
+      # explicit, reviewable change. The comment names the release each SHA is.
+      #
+      #   actions/checkout              v5.1.0
+      #   determinate-nix-action        v3.24.4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          # treefmt rewrites files; the check below only needs one commit.
+          fetch-depth: 1
 
-      - uses: DeterminateSystems/determinate-nix-action@v3
+      - uses: DeterminateSystems/determinate-nix-action@dc616ff0f765e3d16f5719801515cdfbddd37cd2
+        with:
+          # Install the Determinate Nix the flake pins in flake.lock
+          # (`nix eval .#inputs.determinate.packages.<sys>.default.name` ->
+          # determinate-nixd 3.24.1), not whatever the action's tag defaults to.
+          # Without this, CI and the hosts disagree about the evaluator, and
+          # that difference has bitten before: Determinate Nix 3.23.1 emitted a
+          # JSON activity type nix-output-monitor could not parse. Bump this
+          # with `nix flake update determinate`.
+          source-tag: v3.24.1
 
       # Only the repository's own substituters and keys: the flake's
       # `cache.flakehub.com` entry needs credentials this job does not have.
