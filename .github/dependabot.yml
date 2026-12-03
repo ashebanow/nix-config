@@ -1,0 +1,38 @@
+# Dependabot config.
+#
+# Only one ecosystem matters here: the actions the one workflow runs. The Nix
+# side is already deliberate instead —
+#
+#   * flake inputs are bumped by hand (`just update`, `just update-worktrunk`,
+#     `just update-pi`) because each has a reason recorded next to it in
+#     flake.nix, and `nix flake update` would re-pin branches we track on
+#     purpose;
+#   * the Nix packages themselves come from flake.lock, so there is no version
+#     file for a bot to edit.
+#
+# The workflow pins actions by commit SHA (and the repo enforces SHA pinning),
+# which is what makes this file necessary: without it a pin never moves, since
+# no human is watching a 40-character hash. Dependabot understands the
+# `uses: owner/repo@<sha> # vX.Y.Z` shorthand and rewrites the SHA while keeping
+# the trailing comment accurate, so the pins stay reviewable.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: America/Los_Angeles
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    # One PR per action release rather than a single grouped bump: these are
+    # SHAs on a security boundary, and each one should be reviewable on its
+    # own — the diff is the release notes, not the code.
+    groups: {}
+    labels:
+      - dependencies
+    # Major versions land as separate PRs (Dependabot's default), which is what
+    # we want: checkout v5 -> v7 was a behaviour change, not a patch, and the
+    # SHA pin means nothing breaks until a human merges.
