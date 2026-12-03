@@ -12,7 +12,8 @@
 > **What was built instead:** a Tailscale sidecar container per service, each
 > joining the tailnet as its own node and running `tailscale serve --bg` for
 > its app: `openwebui.`, `memory.`, and `ai.` (the bifrost LLM gateway). Each
-> sidecar's serve config is set in its compose command and reset on start, so
+> sidecar's serve config is reset and set by its own start script (the
+> `<stack>-ts` container, `lib/tailscale-sidecar-stack.nix`, since BOX-361), so
 > the live table equals the declaration — a path added by hand is destroyed on
 > the next stack restart.
 >

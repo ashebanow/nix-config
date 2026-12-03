@@ -38,6 +38,14 @@ _: {
         # It holds the tailnet identity; renaming it re-registers the node.
         tsStateVolume = "memory_ts-state";
         serveTarget = "http://localhost:8000";
+        # Mnemosyne's MCP server refuses an unauthenticated request with its own
+        # 401 ("missing bearer token"), which proves the request reached the
+        # app; serve answers 502 when it cannot. No token, so the probe holds
+        # no secret. The deep check (an MCP write/recall) is memory-health-check.
+        probe = {
+          path = "/health";
+          status = 401;
+        };
         # The app image, built from the repo Dockerfile. The tag carries the
         # Dockerfile's hash, so editing it changes memory-app's unit text (which
         # restarts it) and the build unit's text (which rebuilds). It rebuilds
@@ -194,13 +202,8 @@ _: {
           # `memory` pod, so restarting either keeps them in one namespace.
           stack.config
           {
-            # The stack's units are in the podman *user* manager, which
-            # node_exporter's systemd collector cannot see, so liveness is
-            # alerted from the podman exporter instead (memory.rules.yaml).
-            my.observability.rules.memory = {
-              files = [ ./memory.rules.yaml ];
-              type = "metrics";
-            };
+            # Container-state and reachability alerts come with the stack
+            # (lib/tailscale-sidecar-stack.nix, BOX-365).
 
             # Data directory and backup directory
             systemd.tmpfiles.rules = [

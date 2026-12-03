@@ -299,7 +299,7 @@
       "id": 21,
       "type": "stat",
       "title": "Running",
-      "description": "podman container state == 2 is running (the exporter's own encoding: -1 unknown, 0 created, 1 initialized, 2 running, 3 stopped, 4 paused, 5 exited, 6 removing, 7 stopping). The hidden second query is how many the host expects to be running, so \"2 of 2\" and \"2 of 3\" are different answers to the same question.",
+      "description": "podman container state == 2 is running (the exporter's own encoding: -1 unknown, 0 created, 1 initialized, 2 running, 3 stopped, 4 paused, 5 exited, 6 removing, 7 stopping). The hidden second query is how many the host expects to be running: every container seen in the last 24 hours, so one that was removed rather than crashed (and so has no current series at all) still counts as expected, and \"2 of 2\" and \"2 of 3\" are different answers to the same question. Quadlet pod infra containers (`<pod>-infra`) are left out of both: they only hold the pod's network namespace and never stop without their pod's members stopping too, so counting them adds three containers that say nothing new. The Containers dashboard shows them, per pod (BOX-365).",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 4, "w": 8, "x": 0, "y": 18 },
       "fieldConfig": {
@@ -332,7 +332,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
           "editorMode": "code",
-          "expr": "count(podman_container_state{job=\"podman\"} == 2)",
+          "expr": "count(podman_container_state{job=\"podman\", name!~\".+-infra\"} == 2)",
           "instant": true,
           "legendFormat": "running",
           "refId": "A"
@@ -340,7 +340,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
           "editorMode": "code",
-          "expr": "count(podman_container_state{job=\"podman\"})",
+          "expr": "count(max by (instance, name) (last_over_time(podman_container_state{job=\"podman\", name!=\"\", name!~\".+-infra\"}[24h])))",
           "instant": true,
           "hidden": true,
           "legendFormat": "expected",
@@ -394,7 +394,7 @@
       "id": 23,
       "type": "stat",
       "title": "Restarts (15m)",
-      "description": "The exporter has no restart counter, so changes_prometheus() over the newest podman_container_started_seconds per (instance, name) is the restart count (per name, not per id, so a recreated container still counts, BOX-356). The window is ContainerCrashLooping's 15 minutes, and the red step is that rule's threshold (>3), so this panel and the alert turn red together.",
+      "description": "The exporter has no restart counter, so changes_prometheus() over the newest podman_container_started_seconds per (instance, name) is the restart count (per name, not per id, so a recreated container still counts, BOX-356). The window is ContainerCrashLooping's 15 minutes, and the red step is that rule's threshold (>3), so this panel and the alert turn red together. Pod infra containers are excluded, as in that rule: a pod restart restarts infra and every member, so counting infra would add one phantom restart per pod restart (BOX-365).",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 4, "w": 8, "x": 16, "y": 18 },
       "fieldConfig": {
@@ -426,7 +426,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
           "editorMode": "code",
-          "expr": "sum(max by (instance, name) (changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[15m:1m])))",
+          "expr": "sum(max by (instance, name) (changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\", name!~\".+-infra\"})[15m:1m])))",
           "instant": true,
           "legendFormat": "restarts",
           "refId": "A"

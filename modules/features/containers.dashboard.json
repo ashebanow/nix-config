@@ -16,13 +16,13 @@
       "id": 1,
       "type": "stat",
       "title": "Containers running",
-      "description": "podman_container_state == 2 is running (the exporter's own state encoding: -1 unknown, 0 created, 1 initialized, 2 running, 3 stopped, 4 paused, 5 exited, 6 removing, 7 stopping).",
+      "description": "podman_container_state == 2 is running (the exporter's own state encoding: -1 unknown, 0 created, 1 initialized, 2 running, 3 stopped, 4 paused, 5 exited, 6 removing, 7 stopping). Quadlet pod infra containers (`<pod>-infra`) are left out: they only hold their pod's network namespace, use next to nothing, and never stop or restart without their pod's members doing the same, so they would add a row per pod and inflate every total without adding a signal. They are shown deliberately in the Pods row below (BOX-365).",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
       "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }, "color": { "mode": "thresholds" } }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "background", "graphMode": "none", "textMode": "value" },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "count(podman_container_state{job=\"podman\"} == 2)", "instant": true, "legendFormat": "running", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "count(podman_container_state{job=\"podman\", name!~\".+-infra\"} == 2)", "instant": true, "legendFormat": "running", "refId": "A" }
       ]
     },
     {
@@ -42,13 +42,13 @@
       "id": 3,
       "type": "stat",
       "title": "Restarts in the last hour",
-      "description": "The exporter has no restart counter. podman_container_started_seconds is the container's start time as a unix timestamp, so changes_prometheus() over it is the restart count. It is taken over the newest start per (instance, name), not per container id, because a quadlet restart often recreates the container under a new id (BOX-356) — the same construction ContainerCrashLooping uses at 15m.",
+      "description": "The exporter has no restart counter. podman_container_started_seconds is the container's start time as a unix timestamp, so changes_prometheus() over it is the restart count. It is taken over the newest start per (instance, name), not per container id, because a quadlet restart often recreates the container under a new id (BOX-356) — the same construction ContainerCrashLooping uses at 15m. Pod infra containers are excluded, as in that rule: a pod restart restarts infra and every member together, so infra would add one restart per pod restart that no member's count misses.",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
       "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 4 }] }, "color": { "mode": "thresholds" } }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "background", "graphMode": "none", "textMode": "value" },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "sum(max by (instance, name) (changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[1h:1m])))", "instant": true, "legendFormat": "restarts", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "sum(max by (instance, name) (changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\", name!~\".+-infra\"})[1h:1m])))", "instant": true, "legendFormat": "restarts", "refId": "A" }
       ]
     },
     {
@@ -65,10 +65,23 @@
       ]
     },
     {
+      "id": 5,
+      "type": "stat",
+      "title": "Pods",
+      "description": "podman_pod_state per quadlet pod, the exporter's pod encoding: -1 unknown, 0 created, 1 error, 2 exited, 3 paused, 4 running, 5 degraded (some members not running), 6 stopped. A pod is the sidecar stack as a whole: degraded is the usual shape of a stack whose -ts or -app container died while the infra container kept the netns. A pod whose unit failed outright has no series; the Container state by pod table below shows its containers as MISSING.",
+      "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
+      "gridPos": { "h": 4, "w": 8, "x": 16, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "short", "mappings": [{ "type": "value", "options": { "-1": { "text": "unknown", "color": "text", "index": 0 }, "0": { "text": "created", "color": "blue", "index": 1 }, "1": { "text": "error", "color": "red", "index": 2 }, "2": { "text": "exited", "color": "red", "index": 3 }, "3": { "text": "paused", "color": "yellow", "index": 4 }, "4": { "text": "running", "color": "green", "index": 5 }, "5": { "text": "degraded", "color": "orange", "index": 6 }, "6": { "text": "stopped", "color": "red", "index": 7 } } }], "thresholds": { "mode": "absolute", "steps": [{ "color": "text", "value": null }] }, "color": { "mode": "thresholds" } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "background", "graphMode": "none", "textMode": "value_and_name" },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_pod_state{job=\"podman\"})", "instant": true, "legendFormat": "{{ name }}", "refId": "A" }
+      ]
+    },
+    {
       "id": 10,
       "type": "table",
       "title": "Containers",
-      "description": "One row per container. Every query is reduced to `max by (instance, name)` and the first transform keeps only `instance`, `name` and the values, so the merge joins on exactly that key. A frame that kept `__name__`, `id`, `pod_id`, vmagent's `host` or the enhance-metrics labels would never match the other frames and would scatter each container across several half-empty rows (BOX-354). `name` is on every series only because the exporter runs with --collector.enhance-metrics (BOX-348). Host is `instance`, the monitored host; vmagent's `host` label names the agent that shipped the sample and is dropped. Up since is shown only for running containers and never for a non-positive (never-started) timestamp. State and health are the exporter's integer encodings; the value mappings below turn them into words.",
+      "description": "One row per container. Every query is reduced to `max by (instance, name)` and the first transform keeps only `instance`, `name` and the values, so the merge joins on exactly that key. A frame that kept `__name__`, `id`, `pod_id`, vmagent's `host` or the enhance-metrics labels would never match the other frames and would scatter each container across several half-empty rows (BOX-354). `name` is on every series only because the exporter runs with --collector.enhance-metrics (BOX-348). Host is `instance`, the monitored host; vmagent's `host` label names the agent that shipped the sample and is dropped. Up since is shown only for running containers and never for a non-positive (never-started) timestamp. State and health are the exporter's integer encodings; the value mappings below turn them into words. Quadlet pod infra containers (`<pod>-infra`) are left out: they only hold their pod's network namespace, use next to nothing, and never stop or restart without their pod's members doing the same, so they would add a row per pod and inflate every total without adding a signal. They are shown deliberately in the Pods row below (BOX-365).",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 9, "w": 24, "x": 0, "y": 4 },
       "fieldConfig": {
@@ -85,14 +98,14 @@
       },
       "options": { "showHeader": true, "sortBy": [{ "desc": false, "displayName": "Container" }] },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_state{job=\"podman\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "A" },
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_health{job=\"podman\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "B" },
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) ((podman_container_started_seconds{job=\"podman\"} > 0 and on (instance, id) podman_container_state{job=\"podman\"} == 2) * 1000)", "format": "table", "instant": true, "legendFormat": "", "refId": "C" },
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_exit_code{job=\"podman\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "D" },
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[1h:1m]))", "format": "table", "instant": true, "legendFormat": "", "refId": "E" },
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_mem_usage_bytes{job=\"podman\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "F" },
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_mem_limit_bytes{job=\"podman\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "G" },
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (rate(podman_container_cpu_seconds_total{job=\"podman\"}[5m]))", "format": "table", "instant": true, "legendFormat": "", "refId": "H" }
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_state{job=\"podman\", name!~\".+-infra\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_health{job=\"podman\", name!~\".+-infra\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) ((podman_container_started_seconds{job=\"podman\", name!~\".+-infra\"} > 0 and on (instance, id) podman_container_state{job=\"podman\", name!~\".+-infra\"} == 2) * 1000)", "format": "table", "instant": true, "legendFormat": "", "refId": "C" },
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_exit_code{job=\"podman\", name!~\".+-infra\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "D" },
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\", name!~\".+-infra\"})[1h:1m]))", "format": "table", "instant": true, "legendFormat": "", "refId": "E" },
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_mem_usage_bytes{job=\"podman\", name!~\".+-infra\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "F" },
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_mem_limit_bytes{job=\"podman\", name!~\".+-infra\"})", "format": "table", "instant": true, "legendFormat": "", "refId": "G" },
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (rate(podman_container_cpu_seconds_total{job=\"podman\", name!~\".+-infra\"}[5m]))", "format": "table", "instant": true, "legendFormat": "", "refId": "H" }
       ],
       "transformations": [
         { "id": "filterFieldsByName", "options": { "include": { "pattern": "^(instance|name|Value( #[A-Z])?)$" } } },
@@ -104,40 +117,40 @@
       "id": 20,
       "type": "timeseries",
       "title": "Container CPU",
-      "description": "rate() of the exporter's CPU counter. 1.0 is one full core.",
+      "description": "rate() of the exporter's CPU counter. 1.0 is one full core. Pod infra containers are left out (they hold the netns and idle); see the Pods row.",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
       "fieldConfig": { "defaults": { "unit": "percentunit", "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "never" }, "color": { "mode": "palette-classic" } }, "overrides": [] },
       "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "sum by (instance, name) (rate(podman_container_cpu_seconds_total{job=\"podman\"}[5m]))", "legendFormat": "{{ instance }} / {{ name }}", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "sum by (instance, name) (rate(podman_container_cpu_seconds_total{job=\"podman\", name!~\".+-infra\"}[5m]))", "legendFormat": "{{ instance }} / {{ name }}", "refId": "A" }
       ]
     },
     {
       "id": 21,
       "type": "timeseries",
       "title": "Container memory",
-      "description": "podman_container_mem_usage_bytes, per container. A rootless container with no limit reports the host's total as its limit, so compare against the container's own working set rather than treating the limit as a cap.",
+      "description": "podman_container_mem_usage_bytes, per container. A rootless container with no limit reports the host's total as its limit, so compare against the container's own working set rather than treating the limit as a cap. One line per name, so a container systemd recreated under a new id continues its line. Pod infra containers are left out (they hold the netns and idle); see the Pods row.",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
       "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "never" }, "color": { "mode": "palette-classic" } }, "overrides": [] },
       "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "podman_container_mem_usage_bytes{job=\"podman\"}", "legendFormat": "{{ instance }} / {{ name }}", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_mem_usage_bytes{job=\"podman\", name!~\".+-infra\"})", "legendFormat": "{{ instance }} / {{ name }}", "refId": "A" }
       ]
     },
     {
       "id": 30,
       "type": "timeseries",
       "title": "Container network throughput",
-      "description": "Rate of the exporter's net input/output counters, summed across interfaces by podman.",
+      "description": "Rate of the exporter's net input/output counters (summed across interfaces by podman), one line per network namespace. Every member of a quadlet pod (infra, -ts, -app) shares the pod's netns, and the exporter reports that namespace's counters identically for each of them (checked live, BOX-365), so a per-container sum counted a pod's traffic three times and credited the app with the sidecar's tailnet traffic. Pod members are therefore collapsed to one line, `pod <pod_name>`, with max (the values are equal, so max is the value, not an estimate); a container outside a pod keeps its own name. A pod's line is all its traffic: tailnet in via the -ts sidecar plus whatever the app sends out. A container on host or pasta networking without its own namespace reads 0.",
       "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 21 },
       "fieldConfig": { "defaults": { "unit": "Bps", "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "never" }, "color": { "mode": "palette-classic" } }, "overrides": [] },
       "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "sum by (instance, name) (rate(podman_container_net_input_total{job=\"podman\"}[5m]))", "legendFormat": "{{ instance }} / {{ name }} in", "refId": "A" },
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "sum by (instance, name) (rate(podman_container_net_output_total{job=\"podman\"}[5m]))", "legendFormat": "{{ instance }} / {{ name }} out", "refId": "B" }
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, netns) (label_replace(label_replace(rate(podman_container_net_input_total{job=\"podman\"}[5m]), \"netns\", \"$1\", \"name\", \"(.+)\"), \"netns\", \"pod $1\", \"pod_name\", \"(.+)\"))", "legendFormat": "{{ instance }} / {{ netns }} in", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, netns) (label_replace(label_replace(rate(podman_container_net_output_total{job=\"podman\"}[5m]), \"netns\", \"$1\", \"name\", \"(.+)\"), \"netns\", \"pod $1\", \"pod_name\", \"(.+)\"))", "legendFormat": "{{ instance }} / {{ netns }} out", "refId": "B" }
       ]
     },
     {
@@ -150,7 +163,54 @@
       "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "bars", "lineWidth": 1, "fillOpacity": 30, "showPoints": "never" }, "color": { "mode": "palette-classic" } }, "overrides": [] },
       "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[15m:1m]))", "legendFormat": "{{ instance }} / {{ name }}", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\", name!~\".+-infra\"})[15m:1m]))", "legendFormat": "{{ instance }} / {{ name }}", "refId": "A" }
+      ]
+    },
+    {
+      "id": 40,
+      "type": "row",
+      "title": "Pods: quadlet stacks and container units",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 29 },
+      "panels": []
+    },
+    {
+      "id": 41,
+      "type": "table",
+      "title": "Container state by pod",
+      "description": "Every container, grouped by its quadlet pod (— for a container outside a pod), with its infra container included on purpose. The panels above leave infra out because it only adds rows and totals; here it is the point: the infra container holds the pod's network namespace, so if it is not running the whole stack is unreachable whatever its -ts and -app rows say. Its Up since is the pod's last restart. This table is also the dashboard's view of the container *units*: memory-ts.service and friends are user units in the podman user's systemd manager (docs/adr/0007), which node_exporter's systemd collector cannot see, and quadlet removes a unit's container when the unit stops, so container state is unit state. A container seen in the last 24 hours with no series now (its unit failed, or never started after a switch) is shown as MISSING rather than silently dropping off the table; one gone for longer than that is left to the stack alerts, which know the expected names. The same 24 hours briefly lists containers under a pod name they no longer have after a stack is moved between pods.",
+      "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
+      "gridPos": { "h": 11, "w": 12, "x": 0, "y": 30 },
+      "fieldConfig": {
+        "defaults": { "custom": { "align": "auto", "cellOptions": { "type": "auto" }, "inspect": false } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "State" }, "properties": [{ "id": "custom.cellOptions", "value": { "type": "color-background" } }, { "id": "mappings", "value": [{ "type": "value", "options": { "-1": { "text": "unknown", "color": "text", "index": 0 }, "0": { "text": "created", "color": "text", "index": 1 }, "1": { "text": "initialized", "color": "blue", "index": 2 }, "2": { "text": "running", "color": "green", "index": 3 }, "3": { "text": "stopped", "color": "red", "index": 4 }, "4": { "text": "paused", "color": "yellow", "index": 5 }, "5": { "text": "exited", "color": "red", "index": 6 }, "6": { "text": "removing", "color": "orange", "index": 7 }, "7": { "text": "stopping", "color": "orange", "index": 8 }, "-100": { "text": "MISSING", "color": "red", "index": 9 } } }] }] },
+          { "matcher": { "id": "byName", "options": "Up since" }, "properties": [{ "id": "unit", "value": "dateTimeFromNow" }] }
+        ]
+      },
+      "options": { "showHeader": true, "sortBy": [{ "desc": false, "displayName": "Container" }] },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "label_replace(max by (instance, pod_name, name) (podman_container_state{job=\"podman\", name!=\"\"}) or (max by (instance, pod_name, name) (last_over_time(podman_container_state{job=\"podman\", name!=\"\"}[24h])) unless on (instance, name) podman_container_state{job=\"podman\"}) * 0 - 100, \"pod_name\", \"—\", \"pod_name\", \"\")", "format": "table", "instant": true, "legendFormat": "", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "label_replace(max by (instance, pod_name, name) ((podman_container_started_seconds{job=\"podman\"} > 0 and on (instance, id) podman_container_state{job=\"podman\"} == 2) * 1000), \"pod_name\", \"—\", \"pod_name\", \"\")", "format": "table", "instant": true, "legendFormat": "", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "label_replace(max by (instance, pod_name, name) (podman_container_exit_code{job=\"podman\"}), \"pod_name\", \"—\", \"pod_name\", \"\")", "format": "table", "instant": true, "legendFormat": "", "refId": "C" }
+      ],
+      "transformations": [
+        { "id": "filterFieldsByName", "options": { "include": { "pattern": "^(instance|pod_name|name|Value( #[A-Z])?)$" } } },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "renameByName": { "pod_name": "Pod", "name": "Container", "instance": "Host", "Value #A": "State", "Value #B": "Up since", "Value #C": "Exit code" }, "indexByName": { "pod_name": 0, "name": 1, "Value #A": 2, "Value #B": 3, "Value #C": 4, "instance": 5 } } }
+      ]
+    },
+    {
+      "id": 42,
+      "type": "state-timeline",
+      "title": "Container state history",
+      "description": "podman_container_state over time, one lane per container name (infra included), so a container that flapped, or was stopped during a switch, shows when and for how long. Per name rather than per id, so a container systemd recreated continues its lane. A gap in a lane is a container that did not exist at all: its unit had stopped (quadlet removes the container) or not yet started.",
+      "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" },
+      "gridPos": { "h": 11, "w": 12, "x": 12, "y": 30 },
+      "fieldConfig": { "defaults": { "mappings": [{ "type": "value", "options": { "-1": { "text": "unknown", "color": "text", "index": 0 }, "0": { "text": "created", "color": "text", "index": 1 }, "1": { "text": "initialized", "color": "blue", "index": 2 }, "2": { "text": "running", "color": "green", "index": 3 }, "3": { "text": "stopped", "color": "red", "index": 4 }, "4": { "text": "paused", "color": "yellow", "index": 5 }, "5": { "text": "exited", "color": "red", "index": 6 }, "6": { "text": "removing", "color": "orange", "index": 7 }, "7": { "text": "stopping", "color": "orange", "index": 8 } } }], "thresholds": { "mode": "absolute", "steps": [{ "color": "text", "value": null }] }, "color": { "mode": "thresholds" }, "custom": { "fillOpacity": 80, "lineWidth": 0 } }, "overrides": [] },
+      "options": { "showValue": "never", "mergeValues": true, "rowHeight": 0.8, "alignValue": "left", "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single", "sort": "none" } },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "${ds_prometheus}" }, "editorMode": "code", "expr": "max by (instance, name) (podman_container_state{job=\"podman\", name!=\"\"})", "legendFormat": "{{ name }}", "refId": "A" }
       ]
     }
   ],

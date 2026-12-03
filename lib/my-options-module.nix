@@ -600,8 +600,11 @@
         `lib.mkIf config.my.bifrost { my.observability.scrapeTargets.bifrost = { ... }; }`.
         Logs need no declaration: every service's output already reaches the
         journal, the agent ships the whole journal, and VictoriaLogs indexes the
-        journal's own fields (`_SYSTEMD_UNIT`, `CONTAINER_NAME`,
-        `SYSLOG_IDENTIFIER`). That is not a convention to remember — there is no
+        journal's own fields (`_SYSTEMD_UNIT`, `_SYSTEMD_USER_UNIT`,
+        `CONTAINER_NAME`, `SYSLOG_IDENTIFIER`). Rootless containers run by the
+        `podman` user's manager (the quadlet stacks) all share
+        `_SYSTEMD_UNIT=user@<uid>.service`, so find their logs by
+        `CONTAINER_NAME`. That is not a convention to remember — there is no
         option to set, so a service cannot forget to declare its logs. The catch
         worth knowing is that it depends on the writer reaching the journal at
         all: podman containers do by default (`log-driver=journald`), a
@@ -748,6 +751,12 @@
               and checked with `vmalert -dryRun` unchanged. The rendered files
               are copied verbatim into vmalert's rule directory; only their
               names are chosen here (`<ruleset>.<n>.yaml`).
+
+              The one exception is rules *generated* from data, such as the
+              per-stack alerts `lib/tailscale-sidecar-stack.nix` derives from
+              a stack's container list: those are rendered with
+              `builtins.toJSON`. JSON is valid YAML, so vmalert reads them and
+              `vmalert -dryRun` checks them like any other file.
 
               **A malformed file fails the build**, not the service: the
               observability host loads the whole directory into

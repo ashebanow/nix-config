@@ -89,10 +89,19 @@ groups:
       # selector already carries the whole threshold, the same construction as
       # `HostDown` in the generic file. Adding a `for:` would make the alert
       # slower than BOX-320 asked for.
+      #
+      # Quadlet pod infra containers (`<pod>-infra`, BOX-361) are excluded
+      # (BOX-365). A pod restart restarts the infra container and every member
+      # together, so a crash-looping pod already fires once per member; infra
+      # would add a third alert for the same loop and never one that the members
+      # miss, since it cannot restart without its pod. Checked against the
+      # BOX-361 deploys on 2026-12-01/02: per name, a systemd recreate (new id,
+      # same name) counted exactly once, and the pod restart at 02:57 counted
+      # once for each of infra, -ts and -app.
       - alert: ContainerCrashLooping
         expr: |
           max by (instance, name) (
-            changes_prometheus(max by (instance, name) (podman_container_started_seconds{job="podman"})[15m:1m])
+            changes_prometheus(max by (instance, name) (podman_container_started_seconds{job="podman", name!~".+-infra"})[15m:1m])
           ) > 3
         labels:
           severity: warning

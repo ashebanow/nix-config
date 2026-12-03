@@ -85,6 +85,14 @@ zstdcat $f | jq -c 'select(.CONTAINER_NAME == "bifrost-app") | {_time, _msg}' | 
 zstdcat $f | jq -s -c 'sort_by(._time)[] | {_time, _HOSTNAME, _msg}' | tail     # by time (loads the day into memory)
 ```
 
+Pick a container by `CONTAINER_NAME`, not by unit. The tailscale-sidecar
+stacks' containers run as the `podman` user, so every one of them has
+`_SYSTEMD_UNIT` = `user@1001.service`. Since the quadlet migration (BOX-361,
+2026-12-02) the per-container unit is in `_SYSTEMD_USER_UNIT`
+(`bifrost-app.service`); before it, and for a container restarted by hand
+since, that field is a transient `podman-<pid>.scope`. `CONTAINER_NAME` is the
+one filter that works across both.
+
 Many days with DuckDB (`nix shell nixpkgs#duckdb`):
 
 ```sql
@@ -103,7 +111,7 @@ scratch=$(mktemp -d /var/tmp/vlrestore.XXXX)
 $vl/victoria-logs -storageDataPath=$scratch -httpListenAddr=127.0.0.1:19428 -retentionPeriod=100y &
 zstdcat /mnt/archive/logs/2026/11/27.jsonl.zst \
   | curl -sS -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
-      'http://127.0.0.1:19428/insert/jsonline?_stream_fields=_HOSTNAME,_SYSTEMD_UNIT'
+      'http://127.0.0.1:19428/insert/jsonline?_stream_fields=_HOSTNAME,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT'
 curl -sS -X POST http://127.0.0.1:19428/internal/force_flush; sleep 2
 curl -s http://127.0.0.1:19428/select/logsql/query --data-urlencode 'query=* | stats count()'
 kill %1; rm -rf "$scratch"

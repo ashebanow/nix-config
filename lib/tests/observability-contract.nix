@@ -759,7 +759,18 @@ let
   restartQueries = builtins.filter (
     q: lib.hasInfix "podman_container_started_seconds" q.expr && lib.hasInfix "changes" q.expr
   ) featureDashboardQueries;
-  perNameRestartShape = "changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[";
+  # A regex rather than a literal since BOX-365: the selector may carry more
+  # matchers after `job="podman"` (the pod-infra filter), but must still be the
+  # per-name max fed to a subquery. Matched per line, because Nix's regex `.`
+  # does not cross a newline and the rule file is multi-line; the shape itself
+  # always sits on one line.
+  hasPerNameRestartShape =
+    text:
+    builtins.any (
+      line:
+      builtins.match ".*${lib.escapeRegex ''changes_prometheus(max by (instance, name) (podman_container_started_seconds{job="podman"''}[^}]*[}][)][[].*" line
+      != null
+    ) (lib.splitString "\n" text);
 
   # Every uid Grafana will actually provision: one per file in the provider
   # directory, prebuilts included. The vendored VictoriaMetrics dashboards
@@ -1502,6 +1513,305 @@ let
     else
       builtins.readFile logExportTest;
 
+  # ── BOX-365 (dashboards): quadlet pods on the container dashboards ──
+  #
+  # BOX-361 moved the sidecar stacks into quadlet pods. Each pod gains an infra
+  # container (`<pod>-infra`, quadlet's --infra-name) that only holds the
+  # network namespace, and the exporter (with --collector.enhance-metrics)
+  # labels every member's series with `pod_name`. Read live from lumquat on
+  # 2026-12-02, the pod members' net counters are the *netns's* counters,
+  # reported identically for each member (infra included), so a sum by name
+  # triples a pod's traffic.
+  #
+  # The decisions asserted here:
+  # - infra is left out of counts, sums and per-container resource rows (it
+  #   never restarts, or dies, without its pod's members doing so too, so it
+  #   adds rows and inflates totals without adding signal);
+  # - infra is shown deliberately in a per-pod state table and the pod-state
+  #   stat, because it is what keeps the stack's netns, and so its service, up;
+  # - network is aggregated per netns: the pod for pod members, the container
+  #   for anything else;
+  # - container state is shown per pod, with an explicit "missing" row for a
+  #   container seen in the last day and absent now. Container units are user
+  #   units node_exporter cannot see (docs/adr/0007), so the exporter's state is
+  #   the only unit-state source a dashboard has.
+  box365Dashboards =
+    let
+      containersBody = readDashboard "containers.json";
+      containersPanels = flattenPanels containersBody.panels;
+      overviewPanelsAll = flattenPanels (overviewDashboard.panels or [ ]);
+      panelIn = panels: title: lib.findFirst (p: p.title or "" == title) { } panels;
+      containersPanel = panelIn containersPanels;
+      exprsOf = p: map (t: t.expr or "") (p.targets or [ ]);
+
+      infraFilter = ''name!~".+-infra"'';
+      # Every podman_container_* selector in the expression carries the infra
+      # filter. Counted per selector, so a second selector added without it
+      # (the "and on (instance, id)" in Up since, say) fails too.
+      selectorsIn = q: capturesOf "(podman_container_[a-z_]+\\{[^}]*})" q;
+      excludesInfra =
+        q:
+        let
+          sels = builtins.filter (s: !lib.hasPrefix "podman_container_info" s) (selectorsIn q);
+        in
+        sels != [ ] && builtins.all (lib.hasInfix infraFilter) sels;
+
+      countedContainerPanels = [
+        "Containers running"
+        "Restarts in the last hour"
+        "Containers"
+        "Container CPU"
+        "Container memory"
+        "Container restarts"
+      ];
+      countedOverviewPanels = [
+        "Running"
+        "Restarts (15m)"
+      ];
+      infraLeaks =
+        builtins.concatMap (
+          t:
+          map (q: "containers / ${t}: ${q}") (
+            builtins.filter (q: !excludesInfra q) (exprsOf (containersPanel t))
+          )
+        ) countedContainerPanels
+        ++ builtins.concatMap (
+          t:
+          map (q: "overview / ${t}: ${q}") (
+            builtins.filter (q: !excludesInfra q) (exprsOf (panelIn overviewPanelsAll t))
+          )
+        ) countedOverviewPanels;
+      countedPanelsMissing =
+        builtins.filter (t: exprsOf (containersPanel t) == [ ]) countedContainerPanels
+        ++ builtins.filter (t: exprsOf (panelIn overviewPanelsAll t) == [ ]) countedOverviewPanels;
+
+      network = containersPanel "Container network throughput";
+      networkExprs = exprsOf network;
+      networkPerNetns =
+        networkExprs != [ ]
+        && builtins.all (
+          q:
+          lib.hasPrefix "max by (instance, netns) (" q
+          && lib.hasInfix ''"netns", "pod $1", "pod_name", "(.+)"'' q
+          && lib.hasInfix ''"netns", "$1", "name", "(.+)"'' q
+          && !lib.hasInfix "sum by (instance, name)" q
+        ) networkExprs;
+
+      # The exporter's container-state encoding (llm.rules.yaml), plus the
+      # dashboard's own sentinel for "seen in the last day, absent now".
+      containerStateCodes = [
+        "-1"
+        "0"
+        "1"
+        "2"
+        "3"
+        "4"
+        "5"
+        "6"
+        "7"
+      ];
+      missingCode = "-100";
+      mappedCodes =
+        p:
+        builtins.concatMap (m: builtins.attrNames (m.options or { })) (
+          (p.fieldConfig.defaults.mappings or [ ])
+          ++ builtins.concatMap (
+            o: builtins.concatMap (pr: if pr.id == "mappings" then pr.value else [ ]) (o.properties or [ ])
+          ) (p.fieldConfig.overrides or [ ])
+        );
+      mapsAll = codes: p: builtins.all (c: builtins.elem c (mappedCodes p)) codes;
+
+      podTable = containersPanel "Container state by pod";
+      podTableState = lib.findFirst (t: t.refId or "" == "A") { } (podTable.targets or [ ]);
+      stateHistory = containersPanel "Container state history";
+      podsStat = containersPanel "Pods";
+
+      # The ContainerCrashLooping rule's text, up to its labels (the expression alone).
+      crashLoopRule =
+        let
+          after = lib.splitString "- alert: ContainerCrashLooping\n" llmRulesText;
+        in
+        if builtins.length after < 2 then
+          ""
+        else
+          builtins.head (lib.splitString "labels:" (builtins.elemAt after 1));
+
+      # The infra filter is a name convention; it is only sound while no
+      # container we run is *named* like an infra container.
+      runContainerNames =
+        lib.mapAttrsToList (
+          n: c: c.containerConfig.ContainerName or n
+        ) lumquat.virtualisation.quadlet.containers
+        ++ builtins.attrNames lumquat.virtualisation.oci-containers.containers;
+    in
+    {
+      inherit
+        infraLeaks
+        countedPanelsMissing
+        networkExprs
+        crashLoopRule
+        ;
+      podTableExprs = exprsOf podTable;
+      stateHistoryExprs = exprsOf stateHistory;
+      podsStatExprs = exprsOf podsStat;
+      assertions = [
+        {
+          assertion = countedPanelsMissing == [ ];
+          message = "BOX-365: a panel the infra filter is asserted on no longer exists (or has no query): ${builtins.toJSON countedPanelsMissing}. Rename it here too, or the infra check below passes vacuously.";
+        }
+        {
+          assertion = infraLeaks == [ ];
+          message = "BOX-365: a container count, sum or per-container resource row reads podman_container_* without ${infraFilter}. Pod infra containers only hold the netns; counting them inflates \"running\" and restart totals and adds a row per pod. Offenders: ${builtins.toJSON infraLeaks}";
+        }
+        {
+          assertion = !builtins.any (n: lib.hasSuffix "-infra" n) runContainerNames;
+          message = "BOX-365: a container lumquat runs is named *-infra, so the dashboards' ${infraFilter} would hide a real workload, not just a pod's infra container.";
+        }
+        {
+          assertion = networkPerNetns;
+          message = "BOX-365: \"Container network throughput\" is not aggregated per network namespace (`max by (instance, netns)` over a netns label set from pod_name, else name). Pod members report their shared netns's counters identically, so a per-name sum counts a pod's traffic once per member: ${builtins.toJSON networkExprs}";
+        }
+        {
+          assertion =
+            podTable.type or "" == "table"
+            && lib.hasInfix "max by (instance, pod_name, name) (podman_container_state{" (
+              podTableState.expr or ""
+            )
+            && !lib.hasInfix "-infra" (podTableState.expr or "")
+            && lib.hasInfix "last_over_time(podman_container_state{" (podTableState.expr or "")
+            && lib.hasInfix "unless on (instance, name)" (podTableState.expr or "")
+            && mapsAll (containerStateCodes ++ [ missingCode ]) podTable
+            && lib.hasInfix "infra" (podTable.description or "");
+          message = "BOX-365: the containers dashboard has no \"Container state by pod\" table that shows every container (infra included) by pod_name, marks a recently-seen but absent container as ${missingCode}, maps every state code, and says why infra is shown there. Container units are user units node_exporter cannot see (docs/adr/0007), so this is the dashboard's only unit-state view.";
+        }
+        {
+          assertion =
+            stateHistory.type or "" == "state-timeline"
+            && builtins.any (lib.hasInfix "podman_container_state{") (exprsOf stateHistory)
+            && mapsAll containerStateCodes stateHistory;
+          message = "BOX-365: no \"Container state history\" state-timeline over podman_container_state with every state code mapped.";
+        }
+        {
+          assertion =
+            builtins.any (lib.hasInfix "podman_pod_state{") (exprsOf podsStat)
+            && mapsAll [
+              "-1"
+              "0"
+              "1"
+              "2"
+              "3"
+              "4"
+              "5"
+              "6"
+            ] podsStat;
+          message = "BOX-365: no \"Pods\" panel showing podman_pod_state with the exporter's pod encoding mapped (-1 unknown … 4 running, 5 degraded, 6 stopped).";
+        }
+        {
+          assertion =
+            lib.hasInfix "changes_prometheus(max by (instance, name) (podman_container_started_seconds{" crashLoopRule
+            && lib.hasInfix infraFilter crashLoopRule;
+          message = "BOX-365: ContainerCrashLooping does not exclude pod infra containers. A pod restart restarts infra and every member, so including infra fires a third alert for the same crash loop: ${crashLoopRule}";
+        }
+      ];
+    };
+
+  # ── BOX-365 (logs-docs) ─────────────────────────────────────────────
+  #
+  # The tailscale-sidecar stacks left `podman-compose` for quadlet (BOX-361),
+  # so the oneshot `<stack>-compose.service` no longer exists: its containers
+  # are per-container *user* units in the `podman` user's manager (ADR 0007).
+  # A rule, panel, log query or runbook that still names the compose unit
+  # matches nothing and says nothing, which is the failure worth a test.
+  #
+  # What is scanned is what the hosts actually load, not the source tree:
+  # every metrics and logs rule file as rendered for vmalert, every dashboard
+  # as Grafana's provider directory serves it, and the log archive's exporter
+  # script and redactions file as the unit runs them. Runbooks and scripts
+  # are read from the tree (nothing renders them). ADRs and docs/research are
+  # deliberately not scanned: they are the record of how the compose units
+  # worked and must keep naming them.
+  #
+  # The stack names are a literal on purpose: they are the three stacks that
+  # ever had a compose unit. A stack added from now on is born on quadlet, so
+  # the list cannot go stale in the direction that matters.
+  composeStackNames = [
+    "memory"
+    "bifrost"
+    "openwebui"
+  ];
+  # Any `*-compose.service`, plus a bare `<stack>-compose` (as in
+  # `systemctl status memory-compose`). `podman-compose`, `docker-compose`
+  # and the `compose/` source directory are not units and do not match.
+  staleComposeRegex = "[A-Za-z0-9_@.-]+-compose\\.service|(${lib.concatStringsSep "|" composeStackNames})-compose";
+  staleComposeRefsIn =
+    text:
+    map builtins.head (builtins.filter builtins.isList (builtins.split "(${staleComposeRegex})" text));
+
+  # The scanned sources, `<kind>:<name>` -> text, so a failure names the file.
+  composeScanSources =
+    lib.listToAttrs (
+      map (e: lib.nameValuePair "rule:${e.name}" (builtins.readFile e.path)) (
+        committedRuleEntries ++ committedLogRuleEntries
+      )
+    )
+    // lib.listToAttrs (
+      map (
+        f: lib.nameValuePair "dashboard:${f}" (builtins.readFile (dashboardProvider.options.path + "/${f}"))
+      ) dashboardFiles
+    )
+    // {
+      "log-archive:exporter" = builtins.readFile logArchiveService.serviceConfig.ExecStart;
+      "log-archive:redactions" = builtins.readFile logArchiveEnv.LOG_ARCHIVE_REDACTIONS;
+    }
+    // treeTexts "runbook" ../../docs/runbooks (lib.hasSuffix ".md")
+    // treeTexts "script" ../../scripts (_: true);
+  # The regular files of one source directory (not recursive) that `keep`
+  # accepts, as `<kind>:<file>` -> text.
+  treeTexts =
+    kind: dir: keep:
+    lib.mapAttrs' (f: _: lib.nameValuePair "${kind}:${f}" (builtins.readFile (dir + "/${f}"))) (
+      lib.filterAttrs (f: t: t == "regular" && keep f) (builtins.readDir dir)
+    );
+  staleComposeHits = lib.filterAttrs (_: refs: refs != [ ]) (
+    builtins.mapAttrs (_: staleComposeRefsIn) composeScanSources
+  );
+
+  # The scanner's own guard: it must flag a planted reference of each shape
+  # and leave the legitimate uses of the word alone, or the scan above could
+  # pass by matching nothing.
+  staleComposePlanted = staleComposeRefsIn "after bifrost-compose.service; systemctl restart openwebui-compose";
+  staleComposeInnocent = staleComposeRefsIn "podman-compose docker-compose compose/llm/bifrost-config.json <compose project>_<volume>";
+
+  # Container logs are now written by conmon under `user@1001.service`, so
+  # journald files them in the *user* journal (`user-1001.journal`), not
+  # `system.journal`. Checked live 2026-12-02: they reach VictoriaLogs with
+  # `_SYSTEMD_UNIT=user@1001.service`, `_SYSTEMD_USER_UNIT=<container>.service`,
+  # `CONTAINER_NAME` and `SYSLOG_IDENTIFIER` set to the container name. They
+  # arrive only because `systemd-journal-upload` runs with neither `--system`
+  # nor `--user`, i.e. reads every journal file. An ExecStart override adding
+  # either flag would drop every quadlet container's logs (or every system
+  # unit's) without an error, so it is asserted against on both hosts.
+  journalUploadExecStartOf =
+    cfg: toString (cfg.systemd.services.systemd-journal-upload.serviceConfig.ExecStart or "");
+  journalUploadHosts = {
+    lumquat = lumquat;
+    calamansi = hostCfg;
+  };
+  journalUploadScoped =
+    cfg: builtins.match ".*--(system|user)([[:space:]=].*)?" (journalUploadExecStartOf cfg) != null;
+  # VictoriaLogs' journald stream fields, as the flag on its ExecStart sets
+  # them (`[ ]` when the flag is absent, i.e. upstream's default). Setting the
+  # flag *replaces* the default, so the upstream three must still be listed.
+  journaldStreamFields =
+    let
+      # ExecStart quotes each argument, so the value stops at a quote.
+      m = builtins.match ".*-journald\\.streamFields=([^ '\"]+).*" victorialogsExecStart;
+    in
+    if m == null then [ ] else lib.splitString "," (builtins.head m);
+  journalUploadScopedHosts = builtins.attrNames (
+    lib.filterAttrs (_: journalUploadScoped) journalUploadHosts
+  );
+
   # ── Assertions ──────────────────────────────────────────────────────
   #
   # Each entry says what broke and what is affected. They are collected in one
@@ -1819,6 +2129,8 @@ let
           "generic.0.yaml"
           "generic.1.yaml"
           "lumquat-bifrost.0.yaml"
+          # BOX-365: the stack helper's generated container/probe rules.
+          "lumquat-bifrost.1.yaml"
           "lumquat-llm.0.yaml"
           "lumquat-memory.0.yaml"
           "lumquat-openwebui.0.yaml"
@@ -2105,8 +2417,8 @@ let
         barePerIdRestartQueries == [ ]
         && !lib.hasInfix "changes(podman_container_started_seconds" llmRulesText
         && restartQueries != [ ]
-        && builtins.all (q: lib.hasInfix perNameRestartShape q.expr) restartQueries
-        && lib.hasInfix perNameRestartShape llmRulesText;
+        && builtins.all (q: hasPerNameRestartShape q.expr) restartQueries
+        && hasPerNameRestartShape llmRulesText;
       message = "A restart count (dashboard query or ContainerCrashLooping) uses bare `changes(podman_container_started_seconds[...])`, which is per container id and misses a restart that recreates the container under a new id (BOX-356). Use `changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[<window>:1m])`. Offending dashboard queries: ${builtins.toJSON barePerIdRestartQueries}";
     }
     {
@@ -2909,7 +3221,84 @@ let
         && (rendered."lumquat-planted-feature" or [ ]) == [ plantedFeaturePattern ];
       message = "The log export's redactions file does not hold both the built-in list and a pattern declared on lumquat (gathered as lumquat-planted-feature). Feature-declared redactions would be silently ignored.";
     }
-  ];
+
+    # ── BOX-365 (logs-docs) ──────────────────────────────────────────────
+    {
+      assertion =
+        staleComposePlanted == [
+          "bifrost-compose.service"
+          "openwebui-compose"
+        ]
+        && staleComposeInnocent == [ ];
+      message = "The BOX-365 compose-reference scanner no longer flags a planted `bifrost-compose.service` / `openwebui-compose` (got ${builtins.toJSON staleComposePlanted}), or it flags podman-compose/docker-compose/compose/ (got ${builtins.toJSON staleComposeInnocent}). The scan below is not checking what it claims.";
+    }
+    {
+      assertion =
+        builtins.any (lib.hasPrefix "rule:") (builtins.attrNames composeScanSources)
+        && builtins.any (lib.hasPrefix "dashboard:") (builtins.attrNames composeScanSources)
+        && builtins.any (lib.hasPrefix "runbook:") (builtins.attrNames composeScanSources);
+      message = "The BOX-365 compose-reference scan has no rule files, dashboards or runbooks to read, so it passes vacuously.";
+    }
+    {
+      assertion = staleComposeHits == { };
+      message = "These still reference a tailscale-sidecar stack's compose unit, which no longer exists under quadlet (BOX-361; see docs/adr/0007): ${builtins.toJSON staleComposeHits}. Point them at the per-container user units (`systemctl --user -M podman@ status <stack>-app`), the pod (`podman pod ps`), or `CONTAINER_NAME` / `_SYSTEMD_USER_UNIT` for logs.";
+    }
+    {
+      assertion = journalUploadScopedHosts == [ ];
+      message = "systemd-journal-upload on ${lib.concatStringsSep ", " journalUploadScopedHosts} runs with --system or --user. Quadlet containers log to the podman user's journal and system units to the system journal; either flag silently stops shipping one of them to VictoriaLogs.";
+    }
+    {
+      assertion =
+        lib.sort lib.lessThan journaldStreamFields == [
+          "_HOSTNAME"
+          "_MACHINE_ID"
+          "_SYSTEMD_UNIT"
+          "_SYSTEMD_USER_UNIT"
+        ];
+      message = "VictoriaLogs' -journald.streamFields is ${builtins.toJSON journaldStreamFields}, not upstream's _MACHINE_ID,_HOSTNAME,_SYSTEMD_UNIT plus _SYSTEMD_USER_UNIT. Without the user unit every quadlet container shares the one `user@1001.service` stream; without one of the upstream three, system units' logs collapse together.";
+    }
+  ]
+  ++ box365Dashboards.assertions
+  # BOX-365 (stack-alerts)
+  #
+  # The sidecar stacks' container and end-to-end alerts are generated per stack
+  # on lumquat (lib/tailscale-sidecar-stack.nix). What matters on this side is
+  # that they reach calamansi's vmalert, and that the probes feeding them are
+  # real units on lumquat. The rule *contents* are asserted in
+  # lib/tests/quadlet-stack-contract.nix, next to the stacks.
+  ++ (
+    let
+      stackNames = [
+        "memory"
+        "bifrost"
+        "openwebui"
+      ];
+      groupsIn =
+        entry:
+        let
+          text = builtins.readFile entry.path;
+        in
+        # Hand-written YAML files are not JSON; only the generated ones parse.
+        if lib.hasPrefix "{" text then map (g: g.name) (builtins.fromJSON text).groups else [ ];
+      gatheredGroups = lib.concatMap groupsIn (
+        builtins.filter (e: lib.hasPrefix "lumquat-" e.name) committedRuleEntries
+      );
+    in
+    lib.concatMap (s: [
+      {
+        assertion = builtins.elem "quadlet-stack-${s}" gatheredGroups;
+        message = "BOX-365: the generated quadlet-stack-${s} rule group does not reach calamansi's vmalert rule directory.";
+      }
+      {
+        assertion =
+          lumquat.systemd.services ? "textfile-check-quadlet-stack-probe-${s}"
+          && lumquat.systemd.timers ? "textfile-check-quadlet-stack-probe-${s}";
+        message = "BOX-365: lumquat has no textfile-check-quadlet-stack-probe-${s} service and timer; QuadletStackUnreachable for ${s} would have no data.";
+      }
+    ]) stackNames
+  )
+  # end BOX-365 (stack-alerts)
+  ;
 
   failures = map (a: a.message) (builtins.filter (a: !a.assertion) assertions);
 
@@ -3025,6 +3414,11 @@ let
     vmalertLogsExecStart = vmalertLogsExecStart;
     # ── BOX-337 ──
     logExportTest = logExportTestResult;
+    # ── BOX-365 (logs-docs) output ──
+    composeScanSources = builtins.attrNames composeScanSources;
+    staleComposeHits = staleComposeHits;
+    journaldStreamFields = journaldStreamFields;
+    journalUploadExecStart = builtins.mapAttrs (_: journalUploadExecStartOf) journalUploadHosts;
 
     # ── The gate ──
     # Printed too, so a reader of the JSON sees the result without checking the

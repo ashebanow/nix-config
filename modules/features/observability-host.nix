@@ -546,12 +546,25 @@
         # VictoriaLogs listener other machines reach — agent hosts upload their
         # journals to it — and Grafana queries it over loopback on the same
         # port. The firewall above restricts who may reach it.
+        #
+        #   -journald.streamFields   upstream's `_MACHINE_ID,_HOSTNAME,_SYSTEMD_UNIT`
+        #       plus `_SYSTEMD_USER_UNIT` (BOX-365). The quadlet containers are
+        #       user units of the `podman` user, so every one of them logs with
+        #       `_SYSTEMD_UNIT=user@1001.service`: upstream's fields put them all
+        #       in one stream, and a query for one container scanned all of
+        #       them. Setting the flag replaces the default, hence all four. The
+        #       cost is accepted: a container restarted by hand logs under a
+        #       transient `podman-<pid>.scope`, which becomes a new stream each
+        #       time. Lines without a user unit (system units) are unaffected.
+        #       Only logs ingested after the change are split; older ones keep
+        #       their stream, so filter on `CONTAINER_NAME` across the boundary.
         services.victorialogs = {
           enable = true;
           listenAddress = ":${toString config.my.observabilityLogsPort}";
           extraOptions = [
             "-retentionPeriod=${config.my.observabilityLogRetention}"
             "-retention.maxDiskUsagePercent=${toString config.my.observabilityLogDiskUsagePercent}"
+            "-journald.streamFields=_MACHINE_ID,_HOSTNAME,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT"
           ];
         };
 

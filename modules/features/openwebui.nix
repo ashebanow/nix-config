@@ -40,6 +40,11 @@ _: {
         # holds the tailnet identity; renaming it re-registers the node.
         tsStateVolume = "openwebui_ts-state";
         serveTarget = "http://localhost:8080";
+        # Open WebUI's unauthenticated health endpoint: {"status":true}.
+        probe = {
+          path = "/health";
+          status = 200;
+        };
         # MagicDNS does not resolve in the shared netns, so the gateway node's
         # address is pinned in the pod's /etc/hosts (on the POD: podman rejects
         # add-host on a member). If `ai` is re-keyed, update gatewayAddr; the
@@ -73,19 +78,8 @@ _: {
       };
     in
     {
-      config = lib.mkIf config.my.llmServe (
-        lib.mkMerge [
-          stack.config
-          {
-            # The stack's units are in the podman *user* manager, which
-            # node_exporter's systemd collector cannot see, so liveness is
-            # alerted from the podman exporter (openwebui.rules.yaml).
-            my.observability.rules.openwebui = {
-              files = [ ./openwebui.rules.yaml ];
-              type = "metrics";
-            };
-          }
-        ]
-      );
+      # Container-state and reachability alerts come with the stack
+      # (lib/tailscale-sidecar-stack.nix, BOX-365).
+      config = lib.mkIf config.my.llmServe stack.config;
     };
 }
