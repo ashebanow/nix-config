@@ -64,6 +64,26 @@
 #                  the stack can resolve names on an extra bridge); default true
 #   builds         { <name> = <[Build] keys>; } image builds for the stack, owned
 #                  by the same uid
+#   probe          { path; status; } the end-to-end probe (BOX-365): a GET of
+#                  https://<tsHostname>.<tailnet><path> must answer `status`.
+#                  Required, so a new stack has to say what "reachable" means.
+#                  Pick a status only the app produces: the failure this exists
+#                  for is serve answering 502 for a backend it cannot reach.
+#
+# Observability (BOX-365). Every stack also gets, from this one definition:
+#
+#   quadlet-stack-probe-<name>   a textfile check on this host that runs the
+#                                probe every minute through the tailnet, so it
+#                                enters through the sidecar's `tailscale serve`
+#                                exactly as a client does
+#   my.observability.rules.<name>  a generated rule file (container state of
+#                                infra/ts/app, probe failure, probe staleness),
+#                                appended after the feature's own rule files
+#
+# The units are in the podman *user* manager, which node_exporter's systemd
+# collector cannot see (ADR 0007), so container state comes from the podman
+# exporter and reachability from the probe. Runbook:
+# docs/runbooks/quadlet-stacks.md.
 {
   lib,
   pkgs,
@@ -83,6 +103,7 @@
   podServiceConfig ? { },
   podRetry ? false,
   tsAcceptDns ? true,
+  probe,
   # Image builds the stack needs: { <name> = <buildConfig>; }. They are owned by
   # the same uid as the stack, so the uid is looked up once, here.
   builds ? { },
@@ -94,6 +115,7 @@ let
   tailscaleImage = "docker.io/tailscale/tailscale:v1.98.4";
 
   cfg = config.my;
+  obs = import ./observability.nix { inherit lib; };
   user = cfg.baseUsername;
   uid = config.users.users.${user}.uid;
   quadlet = config.virtualisation.quadlet;
@@ -258,6 +280,165 @@ let
       TimeoutStartSec = secretsWaitSeconds + 180;
     };
   };
+
+  # ── Observability (BOX-365) ─────────────────────────────────────────
+  #
+  # Both halves are generated here because this is the one place that knows a
+  # stack's container names and its tailnet URL; three hand-copied rule files
+  # (the BOX-362/363/364 stopgaps) had already drifted in what they covered.
+
+  # The series' `instance`: the agent relabels every job to the host's name.
+  instance = cfg.hostName;
+
+  # Every container the pod needs. The infra container is podman's own,
+  # named `<pod>-infra`; it holds the netns, so if it is gone the pod is
+  # gone, and it is the one container no unit of ours restarts.
+  containers = map (c: "${name}-${c}") [
+    "infra"
+    "ts"
+    "app"
+  ];
+
+  probeName = "quadlet-stack-probe-${name}";
+  probeUrl = "https://${tsHostname}.${cfg.observabilityTailnetDomain}${probe.path}";
+
+  # The probe, run on this host through the tailnet. From lumquat that is not a
+  # shortcut: the host's own tailscaled carries the request to the sidecar node
+  # (a different tailnet node, DERP-relayed when they cannot hole-punch), whose
+  # `tailscale serve` proxies it to the app inside the pod. So it fails exactly
+  # when a client would: serve up but the app in another netns (the
+  # 2026-11-30 outage, a 502), the sidecar off the tailnet (no answer), or the
+  # app down (502). It also fails when the *host's* tailscale is down; the
+  # alert text says to check that first.
+  #
+  # curl prints `%{http_code} %{time_total}` even when the request fails, with
+  # 000 for "no HTTP response", so one call yields both numbers. Exit status is
+  # ignored on purpose: the result is the metric, and a failed probe must not
+  # also fail the unit (SystemdUnitFailed would then double every alert). An
+  # unparsable value becomes 0 rather than an invalid exposition line.
+  probeCheck = {
+    user = user;
+    interval = "1m";
+    script = obs.textfileScript probeName ''
+      url=${lib.escapeShellArg probeUrl}
+      expected=${toString probe.status}
+      out=$(${pkgs.curl}/bin/curl --silent --output /dev/null --connect-timeout 5 --max-time 10 \
+        --write-out '%{http_code} %{time_total}' "$url" 2>/dev/null) || true
+      status="" seconds=""
+      read -r status seconds <<< "$out" || true
+      case "$status" in "" | *[!0-9]*) status=0 ;; esac
+      case "$seconds" in "" | *[!0-9.]*) seconds=0 ;; esac
+      status=$((10#$status))
+      success=0
+      if [ "$status" = "$expected" ]; then success=1; fi
+      {
+        echo '# HELP quadlet_stack_probe_success 1 when the stack URL answered with its expected status through the sidecar.'
+        echo '# TYPE quadlet_stack_probe_success gauge'
+        echo 'quadlet_stack_probe_success{stack="${name}",url="${probeUrl}"}' "$success"
+        echo '# HELP quadlet_stack_probe_duration_seconds Time the probe request took, including a timeout.'
+        echo '# TYPE quadlet_stack_probe_duration_seconds gauge'
+        echo 'quadlet_stack_probe_duration_seconds{stack="${name}",url="${probeUrl}"}' "$seconds"
+        echo '# HELP quadlet_stack_probe_http_status HTTP status the probe got (0 = no response).'
+        echo '# TYPE quadlet_stack_probe_http_status gauge'
+        echo 'quadlet_stack_probe_http_status{stack="${name}",url="${probeUrl}"}' "$status"
+        echo '# HELP quadlet_stack_probe_last_run_timestamp_seconds Unix time the probe last ran, whatever its result.'
+        echo '# TYPE quadlet_stack_probe_last_run_timestamp_seconds gauge'
+        echo 'quadlet_stack_probe_last_run_timestamp_seconds{stack="${name}",url="${probeUrl}"}' "$(date +%s)"
+      } | emit_textfile
+    '';
+  };
+
+  runbook =
+    alert:
+    "https://github.com/ashebanow/nix-config/blob/main/docs/runbooks/quadlet-stacks.md#${lib.toLower alert}";
+  podmanState = extra: ''podman_container_state{job="podman",instance="${instance}"${extra}}'';
+  # Textfile metrics arrive through node_exporter, so job="node".
+  probeSeries = metric: ''${metric}{job="node",instance="${instance}",stack="${name}"}'';
+  alertRule =
+    {
+      alert,
+      expr,
+      for,
+      severity,
+      summary,
+      description,
+    }:
+    {
+      inherit alert expr;
+      "for" = for;
+      labels = {
+        inherit severity;
+        stack = name;
+      };
+      annotations = {
+        inherit summary description;
+        runbook_url = runbook alert;
+      };
+    };
+
+  # Native vmalert YAML, written as JSON (a YAML subset) so it is generated
+  # from data rather than templated text. Each alert's name is shared by every
+  # stack; the `stack` label tells them apart. Each expression is scoped to this
+  # stack, so three groups never alert twice for one container.
+  rulesFile = builtins.toFile "quadlet-stack-${name}.rules.yaml" (
+    builtins.toJSON {
+      groups = [
+        {
+          name = "quadlet-stack-${name}";
+          interval = "1m";
+          rules = [
+            # Exists but not running (state 2 is running; the encoding is in
+            # llm.rules.yaml). No series when all are running. 5 minutes rides
+            # out a restart (RestartSec, tailscale up) and bifrost-vacuum's
+            # seconds-long stop of bifrost-app.
+            (alertRule {
+              alert = "QuadletStackContainerNotRunning";
+              expr = "max by (instance, name) (${podmanState '',name=~"${lib.concatStringsSep "|" containers}"''}) != 2";
+              for = "5m";
+              severity = "warning";
+              summary = "{{ $labels.name }} on {{ $labels.instance }} is not running";
+              description = "Container {{ $labels.name }} of the ${name} pod has not been running for 5 minutes. Its unit is in podman's user manager: `systemctl --user -M podman@ status {{ $labels.name }}` and `journalctl --user -M podman@ -u {{ $labels.name }}` on {{ $labels.instance }} (the infra container belongs to ${name}-pod.service).";
+            })
+            # Does not exist at all. One absent() per container names the
+            # missing one; a `count < N` returns nothing, and so never fires,
+            # when every container is gone. Silenced while the exporter itself
+            # is down (up == 0): that is its own alert, not nine of these.
+            (alertRule {
+              alert = "QuadletStackContainerMissing";
+              expr = "(${
+                lib.concatMapStringsSep " or " (c: "absent(${podmanState '',name="${c}"''})") containers
+              }) unless on(instance) (up{job=\"podman\",instance=\"${instance}\"} == 0)";
+              for = "5m";
+              severity = "warning";
+              summary = "{{ $labels.name }} does not exist on {{ $labels.instance }}";
+              description = "The podman exporter has reported no container {{ $labels.name }} for 5 minutes, so the ${name} pod is incomplete. Its units may have failed to start: `systemctl --user -M podman@ status ${name}-pod ${name}-ts ${name}-app` on {{ $labels.instance }}.";
+            })
+            # The end-to-end probe failed. Critical: this is the outage itself,
+            # whatever the containers look like. `for: 2m` needs two failed
+            # probes (one a minute), so a single restart blip does not page.
+            (alertRule {
+              alert = "QuadletStackUnreachable";
+              expr = "${probeSeries "quadlet_stack_probe_success"} == 0";
+              for = "2m";
+              severity = "critical";
+              summary = "${probeUrl} is unreachable from {{ $labels.instance }}";
+              description = "The ${name} stack's tailnet URL has not answered HTTP ${toString probe.status} for 2 minutes (last status {{ with printf \"quadlet_stack_probe_http_status{instance=%q,stack=%q}\" $labels.instance \"${name}\" | query }}{{ . | first | value }}{{ end }}; 0 is no response, 502 is serve with no backend). Check the host's own `tailscale status` first, then `podman ps --pod` and `podman exec ${name}-ts tailscale serve status` as podman on {{ $labels.instance }}.";
+            })
+            # The probe stopped producing data, so Unreachable cannot fire.
+            # A missing series (never ran, or the file is gone) counts too.
+            (alertRule {
+              alert = "QuadletStackProbeStale";
+              expr = "(time() - ${probeSeries "quadlet_stack_probe_last_run_timestamp_seconds"} > 300) or absent(${probeSeries "quadlet_stack_probe_last_run_timestamp_seconds"})";
+              for = "10m";
+              severity = "warning";
+              summary = "the ${name} stack probe on {{ $labels.instance }} has not run for 5+ minutes";
+              description = "textfile-check-${probeName} has not published a result recently, so QuadletStackUnreachable for ${name} is blind. `systemctl status textfile-check-${probeName}.timer textfile-check-${probeName}.service` on {{ $labels.instance }}.";
+            })
+          ];
+        }
+      ];
+    }
+  );
 in
 {
   # `uid` and `userSystemctl` are for callers that need to address the same
@@ -286,6 +467,11 @@ in
         message = "quadlet stack ${name}: app.secretTargets keys must be in app.secrets";
       }
     ];
+
+    # After the feature's own files, so a hand-written `<name>.rules.yaml`
+    # keeps index 0 (`lumquat-bifrost.0.yaml` is bifrost's log-growth rules).
+    my.observability.rules.${name}.files = lib.mkAfter [ rulesFile ];
+    my.observability.textfileChecks.${probeName} = probeCheck;
 
     virtualisation.quadlet = {
       enable = true;

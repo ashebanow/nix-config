@@ -129,6 +129,13 @@ _: {
         # holds the tailnet identity; renaming it re-registers the node.
         tsStateVolume = "bifrost_ts-state";
         serveTarget = "http://localhost:8080";
+        # bifrost's unauthenticated health endpoint; it pings its config and
+        # log databases, so a 200 also says the gateway is serving. It costs
+        # no provider call.
+        probe = {
+          path = "/health";
+          status = 200;
+        };
         # BOX-140: bifrost reaches llama-server over this bridge, not the
         # tailnet. The pod's infra container owns the netns now, so the bridge
         # attaches to the *pod*; both containers see it, and aardvark resolves
