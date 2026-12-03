@@ -190,6 +190,22 @@
           # Unused with a tsnet node, but harmless to leave unset; stated for
           # searchability: nothing else listens on the tailnet.
           extraListen = [ ];
+
+          # The account's own runtime dir, not the module's /run/rex. Every
+          # terminal inherits the server's environment, and the module's value
+          # is meant for a dedicated `rex` user. For an account that runs
+          # rootless podman it is wrong: podman and `systemctl --user` look
+          # under /run/rex, so in a Rex pane on lumquat `podman exec memory-app`
+          # failed with "container does not exist: open /run/rex/crun/...".
+          #
+          # Rex itself is unaffected: the module also sets REX_RUNTIME_DIR to
+          # /run/rex, which Rex prefers over XDG_RUNTIME_DIR, and terminals
+          # inherit it too, so `rex` in a pane still finds this server. Without
+          # REX_RUNTIME_DIR a client would fall back to $XDG_RUNTIME_DIR/rex
+          # and start a second, empty server there.
+          environment.XDG_RUNTIME_DIR = "/run/user/${
+            toString config.users.users.${config.my.rexServerUser}.uid
+          }";
         };
 
         # Group for local socket access. Creating it here rather than relying on
@@ -241,6 +257,10 @@
           {
             assertion = config.my.rexServerUser != "";
             message = "my.rexServer is enabled but my.rexServerUser is empty — set it to the account whose sessions the server should serve.";
+          }
+          {
+            assertion = config.users.users.${config.my.rexServerUser}.uid != null;
+            message = "my.rexServer needs a pinned uid for my.rexServerUser: the server sets XDG_RUNTIME_DIR to /run/user/<uid> for its terminals.";
           }
         ];
       };
