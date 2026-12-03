@@ -61,7 +61,18 @@ _: {
           exit 0
         fi
         if [[ ! -f "$key" ]]; then
-          echo "git-ssh-signing-key: $key absent — host-secrets-populate has not run, skipping"
+          # The root unit and the user manager start in parallel, so early in a
+          # session the file may simply not be written yet (observed on the
+          # first login after a deploy). Wait a little before declining, and
+          # still decline rather than fail: a login must not depend on a
+          # service that may never run on this host.
+          for _ in $(seq 30); do
+            [[ -f "$key" ]] && break
+            sleep 1
+          done
+        fi
+        if [[ ! -f "$key" ]]; then
+          echo "git-ssh-signing-key: $key absent after a 30s wait — host-secrets-populate has not run, skipping"
           exit 0
         fi
         # Already loaded? Compare public halves. `ssh-add -l` exits 1 on an empty
@@ -105,8 +116,22 @@ _: {
           ssh-add -q "$key"
           echo "Stored the git signing key in the keyring (agent: ''${SSH_AUTH_SOCK:-unset})."
           echo "Future logins load it automatically."
+          # A launcher window closes the moment this exits, taking the verdict
+          # with it. Hold it only when somebody can read it: a non-tty run (from
+          # a shell, or a check) returns immediately.
+          if [[ -t 0 && -t 1 ]]; then
+            echo
+            read -r -p "Press Enter to close." _ || true
+          fi
         '';
       };
+      # The launcher cannot use the store path above: `ghostty -e <path>` runs an
+      # *executable file*, and a writeShellApplication is a directory holding
+      # bin/, so the terminal reported `Access Denied` and nothing ran. This one
+      # is a single-file entry point that execs the real script.
+      storeLauncher = pkgs.writeShellScript "git-ssh-signing-store-launcher" ''
+        exec ${storeScript}/bin/git-ssh-signing-store "$@"
+      '';
     in
     {
       config = lib.mkIf (config.my.desktop && (config.my.access || config.my.llm)) {
@@ -130,15 +155,21 @@ _: {
           };
         };
 
-        # The keyring store helper, as an applications-menu launcher. It needs a
+        # The keyring store helper, as an applications-menu launcher. Needs a
         # terminal for the keyring unlock prompt, so it opens one.
+        #
+        # `terminal = true` (the freedesktop way) rather than `ghostty -e …`:
+        # the terminal emulator is a *Home Manager* package (gui-terminals.nix),
+        # and a host that does not install terminals would otherwise get a
+        # launcher pointing at a binary that is not in /run/current-system/sw.
+        # The desktop's default terminal comes from the session instead.
         environment.systemPackages = [
           (pkgs.makeDesktopItem {
             name = "git-ssh-signing-store";
             desktopName = "Store git signing key in the keyring";
             comment = "Copy the ssh commit-signing key into the GNOME keyring (prompts to unlock)";
-            exec = "ghostty -e ${storeScript}";
-            terminal = false;
+            exec = storeLauncher;
+            terminal = true;
             categories = [ "Utility" ];
           })
         ];
