@@ -1816,7 +1816,7 @@ let
   #
   # Each entry says what broke and what is affected. They are collected in one
   # list so the gate can report every failure at once rather than the first.
-  assertions =  [
+  assertions = [
     # Seam 1 — a feature declares a source, the agent scrapes it.
     {
       assertion = builtins.elem "node" jobNames;
