@@ -69,8 +69,9 @@
 # journal file, not `system.journal`. The uploader reads every journal file
 # because it runs with neither `--system` nor `--user`; the contract test fails
 # if an ExecStart override adds either. In VictoriaLogs such a line carries
-# `_SYSTEMD_UNIT=user@1001.service` (one stream for all of them),
-# `_SYSTEMD_USER_UNIT=<container>.service`, and `CONTAINER_NAME` and
+# `_SYSTEMD_UNIT=user@1001.service`, `_SYSTEMD_USER_UNIT=<container>.service`
+# (a stream field too, so each container gets its own stream; see
+# observability-host.nix), and `CONTAINER_NAME` and
 # `SYSLOG_IDENTIFIER` set to the container name. Filter on `CONTAINER_NAME`: a
 # container started by hand (`podman restart`) logs under a transient
 # `podman-<pid>.scope` user unit instead of its service, and so did every

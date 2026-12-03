@@ -111,7 +111,7 @@ scratch=$(mktemp -d /var/tmp/vlrestore.XXXX)
 $vl/victoria-logs -storageDataPath=$scratch -httpListenAddr=127.0.0.1:19428 -retentionPeriod=100y &
 zstdcat /mnt/archive/logs/2026/11/27.jsonl.zst \
   | curl -sS -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
-      'http://127.0.0.1:19428/insert/jsonline?_stream_fields=_HOSTNAME,_SYSTEMD_UNIT'
+      'http://127.0.0.1:19428/insert/jsonline?_stream_fields=_HOSTNAME,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT'
 curl -sS -X POST http://127.0.0.1:19428/internal/force_flush; sleep 2
 curl -s http://127.0.0.1:19428/select/logsql/query --data-urlencode 'query=* | stats count()'
 kill %1; rm -rf "$scratch"
