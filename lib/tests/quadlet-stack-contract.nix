@@ -604,6 +604,12 @@ let
             has "quadlet_stack_probe_last_run_timestamp_seconds" (exprOf "QuadletStackProbeStale")
             && has "absent(" (exprOf "QuadletStackProbeStale")
           ) "${name}: QuadletStackProbeStale must fire on an old or missing last-run timestamp")
+          # absent() yields only the selector's equality labels, so the "old"
+          # branch must be reduced to the same set; otherwise one stale probe
+          # is two alerts (with and without `url`) as it goes from old to gone.
+          (mustHave (has "max by (job, instance, stack) (" (exprOf "QuadletStackProbeStale"))
+            "${name}: QuadletStackProbeStale's old-timestamp branch must aggregate to the labels absent() produces (job, instance, stack)"
+          )
           (mustHave (builtins.all (
             a:
             builtins.elem ((alert a).labels.severity or "") [
