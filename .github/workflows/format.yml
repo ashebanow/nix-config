@@ -1,0 +1,62 @@
+name: format
+
+# Formatting gate: fails a PR when treefmt would rewrite a file.
+#
+# Scope is deliberately "formatting only". Everything else this repo could
+# check — `nix flake check`, the per-host toplevels — needs either a huge
+# evaluator run or host hardware, and is done on the machines themselves via
+# `just nix-flake-check`. Formatting is the one check that is cheap, fully
+# reproducible on a runner, and has no hardware or secret dependency.
+#
+# The formatter is not installed here by hand: `nix fmt` is the flake's
+# `formatter` output (pkgs.nixfmt-tree, a treefmt wrapper pinning nixfmt), so
+# CI and a dev shell run byte-identical versions and a formatter bump arrives
+# through flake.lock like any other input.
+#
+# treefmt walks *git-tracked* files, so this checks exactly what is committed
+# in the PR, and `--fail-on-change` makes the run fail rather than silently
+# reformat. The fix on a failure is `just fmt`, which runs the same formatter
+# in the dev shell.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: format-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  treefmt:
+    name: treefmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: DeterminateSystems/determinate-nix-action@v3
+
+      # Only the repository's own substituters and keys: the flake's
+      # `cache.flakehub.com` entry needs credentials this job does not have.
+      - name: Check formatting
+        run: nix fmt -- --fail-on-change --no-cache
+
+      - name: Explain a failure
+        if: failure()
+        run: |
+          cat <<'MSG' >>"$GITHUB_STEP_SUMMARY"
+          ### Formatting check failed
+
+          `treefmt` would rewrite at least one committed file. Run `just fmt`
+          (or `nix fmt`) in the repo, then commit the result:
+
+          ```sh
+          just fmt
+          git commit -sm "style: treefmt"
+          ```
+
+          The diff in the log above names each file that changed.
+          MSG
