@@ -23,8 +23,15 @@ RUN useradd --create-home --shell /bin/bash mnemosyne
 # Every top-level package is pinned. mnemosyne 3.12.2 needs the mcp 1.x API; an
 # unpinned rebuild on 2026-12-01 pulled mcp 2.3.0 and the server crashed at
 # start ('Server' object has no attribute 'list_tools'). These are the versions
-# of the image that ran without problems. Bump them together, deliberately.
-RUN pip install --no-cache-dir "mnemosyne-memory[embeddings]==3.12.2" \
+# of the image that ran without problems, except mnemosyne itself (below).
+# Bump deliberately, and check each bump against the others.
+#
+# mnemosyne is 3.14.0, not 3.12.2: 3.12.2 enforces a stale FK from
+# memory_embeddings to the legacy `memories` table, so every remember logged
+# "embedding storage failed ... FOREIGN KEY constraint failed" and skipped the
+# vec_working upsert (upstream mnemosyne#451, BOX-360). 3.14.0 drops the FK at
+# startup. 3.15+ needs mcp 2.x, which the mcp pin rules out.
+RUN pip install --no-cache-dir "mnemosyne-memory[embeddings]==3.14.0" \
     "mcp==1.28.1" "starlette==1.3.1" "sse-starlette==3.4.5" "uvicorn==0.51.0"
 
 # Data directory for SQLite database
