@@ -317,7 +317,7 @@ let
   # also fail the unit (SystemdUnitFailed would then double every alert). An
   # unparsable value becomes 0 rather than an invalid exposition line.
   probeCheck = {
-    user = user;
+    inherit user;
     interval = "1m";
     script = obs.textfileScript probeName ''
       url=${lib.escapeShellArg probeUrl}
@@ -428,7 +428,9 @@ let
             # A missing series (never ran, or the file is gone) counts too.
             (alertRule {
               alert = "QuadletStackProbeStale";
-              expr = "(time() - ${probeSeries "quadlet_stack_probe_last_run_timestamp_seconds"} > 300) or absent(${probeSeries "quadlet_stack_probe_last_run_timestamp_seconds"})";
+              # `max by` reduces the old-timestamp branch to the labels absent()
+              # yields, so a probe going from old to missing stays one alert.
+              expr = "(max by (job, instance, stack) (time() - ${probeSeries "quadlet_stack_probe_last_run_timestamp_seconds"}) > 300) or absent(${probeSeries "quadlet_stack_probe_last_run_timestamp_seconds"})";
               for = "10m";
               severity = "warning";
               summary = "the ${name} stack probe on {{ $labels.instance }} has not run for 5+ minutes";
