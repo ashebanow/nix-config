@@ -759,7 +759,13 @@ let
   restartQueries = builtins.filter (
     q: lib.hasInfix "podman_container_started_seconds" q.expr && lib.hasInfix "changes" q.expr
   ) featureDashboardQueries;
-  perNameRestartShape = "changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[";
+  # A regex rather than a literal since BOX-365: the selector may carry more
+  # matchers after `job="podman"` (the pod-infra filter), but must still be the
+  # per-name max fed to a subquery.
+  hasPerNameRestartShape =
+    text:
+    builtins.match "(.|\n)*${lib.escapeRegex ''changes_prometheus(max by (instance, name) (podman_container_started_seconds{job="podman"''}[^}]*\\}\\)\\[(.|\n)*" text
+    != null;
 
   # Every uid Grafana will actually provision: one per file in the provider
   # directory, prebuilts included. The vendored VictoriaMetrics dashboards
@@ -1502,6 +1508,208 @@ let
     else
       builtins.readFile logExportTest;
 
+  # ── BOX-365 (dashboards): quadlet pods on the container dashboards ──
+  #
+  # BOX-361 moved the sidecar stacks into quadlet pods. Each pod gains an infra
+  # container (`<pod>-infra`, quadlet's --infra-name) that only holds the
+  # network namespace, and the exporter (with --collector.enhance-metrics)
+  # labels every member's series with `pod_name`. Read live from lumquat on
+  # 2026-12-02, the pod members' net counters are the *netns's* counters,
+  # reported identically for each member (infra included), so a sum by name
+  # triples a pod's traffic.
+  #
+  # The decisions asserted here:
+  # - infra is left out of counts, sums and per-container resource rows (it
+  #   never restarts, or dies, without its pod's members doing so too, so it
+  #   adds rows and inflates totals without adding signal);
+  # - infra is shown deliberately in a per-pod state table and the pod-state
+  #   stat, because it is what keeps the stack's netns, and so its service, up;
+  # - network is aggregated per netns: the pod for pod members, the container
+  #   for anything else;
+  # - container state is shown per pod, with an explicit "missing" row for a
+  #   container seen in the last day and absent now. Container units are user
+  #   units node_exporter cannot see (docs/adr/0007), so the exporter's state is
+  #   the only unit-state source a dashboard has.
+  box365Dashboards =
+    let
+      containersBody = readDashboard "containers.json";
+      containersPanels = flattenPanels containersBody.panels;
+      overviewPanelsAll = flattenPanels (overviewDashboard.panels or [ ]);
+      panelIn = panels: title: lib.findFirst (p: p.title or "" == title) { } panels;
+      containersPanel = panelIn containersPanels;
+      exprsOf = p: map (t: t.expr or "") (p.targets or [ ]);
+
+      infraFilter = ''name!~".+-infra"'';
+      # Every podman_container_* selector in the expression carries the infra
+      # filter. Counted per selector, so a second selector added without it
+      # (the "and on (instance, id)" in Up since, say) fails too.
+      selectorsIn = q: capturesOf "(podman_container_[a-z_]+\\{[^}]*})" q;
+      excludesInfra =
+        q:
+        let
+          sels = builtins.filter (s: !lib.hasPrefix "podman_container_info" s) (selectorsIn q);
+        in
+        sels != [ ] && builtins.all (lib.hasInfix infraFilter) sels;
+
+      countedContainerPanels = [
+        "Containers running"
+        "Restarts in the last hour"
+        "Containers"
+        "Container CPU"
+        "Container memory"
+        "Container restarts"
+      ];
+      countedOverviewPanels = [
+        "Running"
+        "Restarts (15m)"
+      ];
+      infraLeaks =
+        builtins.concatMap (
+          t:
+          map (q: "containers / ${t}: ${q}") (
+            builtins.filter (q: !excludesInfra q) (exprsOf (containersPanel t))
+          )
+        ) countedContainerPanels
+        ++ builtins.concatMap (
+          t:
+          map (q: "overview / ${t}: ${q}") (
+            builtins.filter (q: !excludesInfra q) (exprsOf (panelIn overviewPanelsAll t))
+          )
+        ) countedOverviewPanels;
+      countedPanelsMissing =
+        builtins.filter (t: exprsOf (containersPanel t) == [ ]) countedContainerPanels
+        ++ builtins.filter (t: exprsOf (panelIn overviewPanelsAll t) == [ ]) countedOverviewPanels;
+
+      network = containersPanel "Container network throughput";
+      networkExprs = exprsOf network;
+      networkPerNetns =
+        networkExprs != [ ]
+        && builtins.all (
+          q:
+          lib.hasPrefix "max by (instance, netns) (" q
+          && lib.hasInfix ''"netns", "pod $1", "pod_name", "(.+)"'' q
+          && lib.hasInfix ''"netns", "$1", "name", "(.+)"'' q
+          && !lib.hasInfix "sum by (instance, name)" q
+        ) networkExprs;
+
+      # The exporter's container-state encoding (llm.rules.yaml), plus the
+      # dashboard's own sentinel for "seen in the last day, absent now".
+      containerStateCodes = [
+        "-1"
+        "0"
+        "1"
+        "2"
+        "3"
+        "4"
+        "5"
+        "6"
+        "7"
+      ];
+      missingCode = "-100";
+      mappedCodes =
+        p:
+        builtins.concatMap (m: builtins.attrNames (m.options or { })) (
+          (p.fieldConfig.defaults.mappings or [ ])
+          ++ builtins.concatMap (
+            o: builtins.concatMap (pr: if pr.id == "mappings" then pr.value else [ ]) (o.properties or [ ])
+          ) (p.fieldConfig.overrides or [ ])
+        );
+      mapsAll = codes: p: builtins.all (c: builtins.elem c (mappedCodes p)) codes;
+
+      podTable = containersPanel "Container state by pod";
+      podTableState = lib.findFirst (t: t.refId or "" == "A") { } (podTable.targets or [ ]);
+      stateHistory = containersPanel "Container state history";
+      podsStat = containersPanel "Pods";
+
+      # The ContainerCrashLooping rule's text, up to the next rule.
+      crashLoopRule =
+        let
+          after = lib.splitString "- alert: ContainerCrashLooping\n" llmRulesText;
+        in
+        if builtins.length after < 2 then
+          ""
+        else
+          builtins.head (lib.splitString "- alert:" (builtins.elemAt after 1));
+
+      # The infra filter is a name convention; it is only sound while no
+      # container we run is *named* like an infra container.
+      runContainerNames =
+        lib.mapAttrsToList (
+          n: c: c.containerConfig.ContainerName or n
+        ) lumquat.virtualisation.quadlet.containers
+        ++ builtins.attrNames lumquat.virtualisation.oci-containers.containers;
+    in
+    {
+      inherit
+        infraLeaks
+        countedPanelsMissing
+        networkExprs
+        crashLoopRule
+        ;
+      podTableExprs = exprsOf podTable;
+      stateHistoryExprs = exprsOf stateHistory;
+      podsStatExprs = exprsOf podsStat;
+      assertions = [
+        {
+          assertion = countedPanelsMissing == [ ];
+          message = "BOX-365: a panel the infra filter is asserted on no longer exists (or has no query): ${builtins.toJSON countedPanelsMissing}. Rename it here too, or the infra check below passes vacuously.";
+        }
+        {
+          assertion = infraLeaks == [ ];
+          message = "BOX-365: a container count, sum or per-container resource row reads podman_container_* without ${infraFilter}. Pod infra containers only hold the netns; counting them inflates \"running\" and restart totals and adds a row per pod. Offenders: ${builtins.toJSON infraLeaks}";
+        }
+        {
+          assertion = !builtins.any (n: lib.hasSuffix "-infra" n) runContainerNames;
+          message = "BOX-365: a container lumquat runs is named *-infra, so the dashboards' ${infraFilter} would hide a real workload, not just a pod's infra container.";
+        }
+        {
+          assertion = networkPerNetns;
+          message = "BOX-365: \"Container network throughput\" is not aggregated per network namespace (`max by (instance, netns)` over a netns label set from pod_name, else name). Pod members report their shared netns's counters identically, so a per-name sum counts a pod's traffic once per member: ${builtins.toJSON networkExprs}";
+        }
+        {
+          assertion =
+            podTable.type or "" == "table"
+            && lib.hasInfix "max by (instance, pod_name, name) (podman_container_state{" (
+              podTableState.expr or ""
+            )
+            && !lib.hasInfix "-infra" (podTableState.expr or "")
+            && lib.hasInfix "last_over_time(podman_container_state{" (podTableState.expr or "")
+            && lib.hasInfix "unless on (instance, name)" (podTableState.expr or "")
+            && mapsAll (containerStateCodes ++ [ missingCode ]) podTable
+            && lib.hasInfix "infra" (podTable.description or "");
+          message = "BOX-365: the containers dashboard has no \"Container state by pod\" table that shows every container (infra included) by pod_name, marks a recently-seen but absent container as ${missingCode}, maps every state code, and says why infra is shown there. Container units are user units node_exporter cannot see (docs/adr/0007), so this is the dashboard's only unit-state view.";
+        }
+        {
+          assertion =
+            stateHistory.type or "" == "state-timeline"
+            && builtins.any (lib.hasInfix "podman_container_state{") (exprsOf stateHistory)
+            && mapsAll containerStateCodes stateHistory;
+          message = "BOX-365: no \"Container state history\" state-timeline over podman_container_state with every state code mapped.";
+        }
+        {
+          assertion =
+            builtins.any (lib.hasInfix "podman_pod_state{") (exprsOf podsStat)
+            && mapsAll [
+              "-1"
+              "0"
+              "1"
+              "2"
+              "3"
+              "4"
+              "5"
+              "6"
+            ] podsStat;
+          message = "BOX-365: no \"Pods\" panel showing podman_pod_state with the exporter's pod encoding mapped (-1 unknown … 4 running, 5 degraded, 6 stopped).";
+        }
+        {
+          assertion =
+            lib.hasInfix "changes_prometheus(max by (instance, name) (podman_container_started_seconds{" crashLoopRule
+            && lib.hasInfix infraFilter crashLoopRule;
+          message = "BOX-365: ContainerCrashLooping does not exclude pod infra containers. A pod restart restarts infra and every member, so including infra fires a third alert for the same crash loop: ${crashLoopRule}";
+        }
+      ];
+    };
+
   # ── Assertions ──────────────────────────────────────────────────────
   #
   # Each entry says what broke and what is affected. They are collected in one
@@ -2105,8 +2313,8 @@ let
         barePerIdRestartQueries == [ ]
         && !lib.hasInfix "changes(podman_container_started_seconds" llmRulesText
         && restartQueries != [ ]
-        && builtins.all (q: lib.hasInfix perNameRestartShape q.expr) restartQueries
-        && lib.hasInfix perNameRestartShape llmRulesText;
+        && builtins.all (q: hasPerNameRestartShape q.expr) restartQueries
+        && hasPerNameRestartShape llmRulesText;
       message = "A restart count (dashboard query or ContainerCrashLooping) uses bare `changes(podman_container_started_seconds[...])`, which is per container id and misses a restart that recreates the container under a new id (BOX-356). Use `changes_prometheus(max by (instance, name) (podman_container_started_seconds{job=\"podman\"})[<window>:1m])`. Offending dashboard queries: ${builtins.toJSON barePerIdRestartQueries}";
     }
     {
@@ -2909,7 +3117,10 @@ let
         && (rendered."lumquat-planted-feature" or [ ]) == [ plantedFeaturePattern ];
       message = "The log export's redactions file does not hold both the built-in list and a pattern declared on lumquat (gathered as lumquat-planted-feature). Feature-declared redactions would be silently ignored.";
     }
-  ];
+
+    # ── BOX-365 (dashboards) ──
+  ]
+  ++ box365Dashboards.assertions;
 
   failures = map (a: a.message) (builtins.filter (a: !a.assertion) assertions);
 
