@@ -3244,6 +3244,29 @@ let
       message = "These still reference a tailscale-sidecar stack's compose unit, which no longer exists under quadlet (BOX-361; see docs/adr/0007): ${builtins.toJSON staleComposeHits}. Point them at the per-container user units (`systemctl --user -M podman@ status <stack>-app`), the pod (`podman pod ps`), or `CONTAINER_NAME` / `_SYSTEMD_USER_UNIT` for logs.";
     }
     {
+      # On the observability host the uploader ships to VictoriaLogs over
+      # loopback. A switch that restarts VictoriaLogs used to catch the
+      # uploader in its failed-and-restarting window and exit 4. Tied to
+      # VictoriaLogs, it is stopped cleanly with it and started again only
+      # once VictoriaLogs answers (its ExecStartPost waits for /ping).
+      assertion =
+        let
+          upload = hostCfg.systemd.services.systemd-journal-upload;
+        in
+        builtins.elem "victorialogs.service" (upload.partOf or [ ])
+        && builtins.elem "victorialogs.service" (upload.after or [ ])
+        && builtins.elem "systemd-journal-upload.service" (
+          hostCfg.systemd.services.victorialogs.wants or [ ]
+        );
+      message = "On calamansi, systemd-journal-upload is not tied to victorialogs.service (needs partOf + after on the uploader and wants on victorialogs). A switch that restarts VictoriaLogs then leaves the uploader failed for a few seconds and fails with exit 4.";
+    }
+    {
+      assertion =
+        !(lumquat.systemd.services.systemd-journal-upload ? partOf)
+        || lumquat.systemd.services.systemd-journal-upload.partOf == [ ];
+      message = "On lumquat, systemd-journal-upload is partOf a unit. It uploads to calamansi, so there is no local VictoriaLogs to follow; the binding belongs to the observability host only.";
+    }
+    {
       assertion = journalUploadScopedHosts == [ ];
       message = "systemd-journal-upload on ${lib.concatStringsSep ", " journalUploadScopedHosts} runs with --system or --user. Quadlet containers log to the podman user's journal and system units to the system journal; either flag silently stops shipping one of them to VictoriaLogs.";
     }

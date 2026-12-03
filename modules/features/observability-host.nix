@@ -568,6 +568,22 @@
           ];
         };
 
+        # This host's own journal uploader ships to the VictoriaLogs above over
+        # loopback. Left independent, a switch that restarts VictoriaLogs cut its
+        # connection, it exited 1, and the switch saw it failed in its 3 s
+        # restart window and exited 4 (2026-12-02), though it then recovered.
+        # Tied to VictoriaLogs it is stopped cleanly with it (`partOf`), and
+        # started again by it (`wants`) only once VictoriaLogs answers
+        # (`after`; its ExecStartPost waits for /ping). Agent hosts upload over
+        # the network to this machine and have nothing local to follow.
+        systemd.services.systemd-journal-upload = lib.mkIf config.services.journald.upload.enable {
+          partOf = [ "victorialogs.service" ];
+          after = [ "victorialogs.service" ];
+        };
+        systemd.services.victorialogs.wants = lib.mkIf config.services.journald.upload.enable [
+          "systemd-journal-upload.service"
+        ];
+
         # Self-scrape: VictoriaLogs exposes its own metrics on the same port, so
         # this host's vmagent watches the log store the way it watches
         # VictoriaMetrics. Added here rather than as a
