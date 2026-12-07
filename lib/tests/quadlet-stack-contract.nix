@@ -402,7 +402,7 @@ let
       (mustHave (has "--hostname=ai " tsStart) "bifrost-ts must keep the `ai` tailnet hostname")
       (mustHave (has "tailscale serve --bg http://localhost:8080" tsStart) "bifrost-ts must serve the gateway on localhost:8080")
       (mustHave (has "Volume=bifrost_ts-state:/var/lib/tailscale" ts.text) "bifrost-ts must reuse the bifrost_ts-state volume")
-      (mustHave (hasLine "Image=docker.io/maximhq/bifrost:v2.3.0" app.text) "bifrost-app image pinned to v2.3.0")
+      (mustHave (hasLine "Image=docker.io/maximhq/bifrost:v2.8.0" app.text) "bifrost-app image pinned to v2.8.0")
       (mustHave (has "Volume=bifrost_bifrost-data:/app/data" app.text) "bifrost-app must reuse the bifrost_bifrost-data volume")
       # config.json's store path is in the unit text, so a config change
       # restarts the app (replaces the compose unit's restartTriggers).
