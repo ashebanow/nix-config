@@ -76,6 +76,16 @@
     # package is unfree and nixpkgs' allowUnfree is not threaded into this
     # Home Manager module's `pkgs` argument.
     export PATH="${config.my.bwsBinDir}''${PATH:+:$PATH}"
+    # Templates call bws (bitwardenSecrets), and a switch that restarts the
+    # network stack runs this activation while DNS is briefly down; apply then
+    # fails and so does the switch. Wait it out first (lib/wait-for-dns.nix).
+    ${import ../../lib/wait-for-dns.nix {
+      inherit pkgs;
+      hosts = [
+        "identity.bitwarden.com"
+        "vault.bitwarden.com"
+      ];
+    }}
     run test -d "$HOME/.local/share/chezmoi/.git" \
       || run ${pkgs.chezmoi}/bin/chezmoi init https://github.com/ashebanow/dotfiles.git
     run ${pkgs.chezmoi}/bin/chezmoi apply --force
