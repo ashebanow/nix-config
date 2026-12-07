@@ -4,7 +4,7 @@
 # side is already deliberate instead —
 #
 #   * flake inputs are bumped by hand (`just update`, `just update-worktrunk`,
-#     `just update-pi`) because each has a reason recorded next to it in
+#     `just update-llm-agents`) because each has a reason recorded next to it in
 #     flake.nix, and `nix flake update` would re-pin branches we track on
 #     purpose;
 #   * the Nix packages themselves come from flake.lock, so there is no version

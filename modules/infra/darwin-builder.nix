@@ -69,16 +69,15 @@ let
   # source of `pkgs.linear-cli`. Installed by cli-vcs-tools.nix.
   linearCliOverlay = import ../../lib/overlays/linear-cli.nix;
 
-  # pi-coding-agent: nixpkgs' build does not work in a read-only store, so the
-  # overlay supplies pi.nix's build. Installed by cli-ai-tools.nix.
-  piOverlay = import ../../lib/overlays/pi.nix { inherit (inputs) pi-nix; };
+  # claude-code, opencode and pi-coding-agent: nixpkgs trails these CLIs'
+  # several-releases-a-week cadence, so they come from numtide's daily
+  # llm-agents builds (cache.numtide.com). Installed by
+  # modules/features/cli-ai-tools.nix via home.packages.
+  llmAgentsOverlay = import ../../lib/overlays/llm-agents.nix { inherit (inputs) llm-agents; };
 
-  # claude-code: nixpkgs trails the CLI's several-releases-a-week cadence (our
-  # pin is 2.1.272 against Anthropic's 2.1.296). This overlay swaps in
-  # Anthropic's own release manifest so `pkgs.claude-code` — installed by
-  # modules/features/cli-ai-tools.nix via home.packages — is current, and
-  # shims `claude update` so it explains the Nix workflow rather than quietly
-  # installing a second native copy under ~/.local. See the overlay header.
+  # claude-code: shims `claude update` over llm-agents' build so it explains
+  # the Nix workflow rather than quietly installing a second native copy under
+  # ~/.local. See the overlay header.
   claudeCodeOverlay = import ../../lib/overlays/claude-code.nix;
 
   # Binary caches for the darwin hosts — same set as the NixOS hosts
@@ -93,7 +92,6 @@ let
         "https://cache.numtide.com"
         "https://cache.nixos.org/"
         "https://devenv.cachix.org"
-        "https://pi.cachix.org"
       ];
       keys = [
         "cattivi-public.cachix.org-1:qQQ8FHPoEibPtL1FTZTmVbUL78KW2zCRk+LZPsRiwQ4="
@@ -104,7 +102,6 @@ let
         # is retired and no longer validates anything on the cache.
         "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
         "devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw="
-        "pi.cachix.org-1:lGeoGJaZ5ZDabuRzkcD5EBTNnDM4HJ1vqeOxlWk1Flk="
       ];
     in
     {
@@ -203,12 +200,12 @@ let
         }
         {
           # Dev-workstation-only package overrides — see worktrunkOverlay,
-          # linearCliOverlay, piOverlay and claudeCodeOverlay above for why these
-          # are here and not (or, for claude-code, also) in the NixOS builder.
+          # linearCliOverlay, llmAgentsOverlay and claudeCodeOverlay above for
+          # why these are here (the NixOS builder applies the same set).
           nixpkgs.overlays = [
             worktrunkOverlay
             linearCliOverlay
-            piOverlay
+            llmAgentsOverlay
             claudeCodeOverlay
           ];
         }
