@@ -29,6 +29,16 @@
 # error (`called with unexpected argument 'typescript-go'`) and aborts
 # evaluation. Nothing to override here; recorded because the old shim in
 # devshell.nix was removed for exactly this reason.
+#
+# Node 26: pi extensions load inside pi's own node process, and the wrapper
+# execs a fixed store-path node (pi.nix's `nodejs` callPackage argument, which
+# defaults to nixpkgs' LTS — 24 at the time of writing). Some extensions need
+# Node >= 26, and no PATH or version-manager change reaches that process, so
+# the override has to happen here. The argument only feeds the runtime
+# wrapper (runtime.nix), so the heavy workspace build still comes from cache;
+# just the thin wrapper rebuilds. Drop it once nixpkgs' `nodejs` is 26+.
 { pi-nix }: final: _prev: {
-  pi-coding-agent = (final.extend pi-nix.overlays.default).pi-coding-agent;
+  pi-coding-agent = (final.extend pi-nix.overlays.default).pi-coding-agent.override {
+    nodejs = final.nodejs_26;
+  };
 }

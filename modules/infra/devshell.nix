@@ -117,8 +117,9 @@
           nixfmt-tree
           # pi shells out to `npm`/`node` for extension installs; the pi.nix
           # wrapper adds them to pi's own PATH, but keep them in the shell too
-          # so a stale/odd invocation can't hit `spawn npm ENOENT`.
-          nodejs
+          # so a stale/odd invocation can't hit `spawn npm ENOENT`. Same major
+          # as pi's runtime (lib/overlays/pi.nix).
+          nodejs_26
 
           # python3 is what `nix-config-utf8-guard` (a dotfiles script, run by
           # `just switch`/`build`/`test` before nh) shells out to. It is NOT in
