@@ -42,7 +42,7 @@ jobs:
       #
       #   actions/checkout              v5.1.0
       #   determinate-nix-action        v3.24.4
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           # treefmt rewrites files; the check below only needs one commit.
           fetch-depth: 1
