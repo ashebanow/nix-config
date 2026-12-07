@@ -111,9 +111,9 @@
 }:
 let
   # The sidecar every stack runs, one pin to bump. A tag, never :latest: the
-  # stacks were on :latest, which made a restart a silent upgrade; this is the
-  # version they were running when they migrated.
-  tailscaleImage = "docker.io/tailscale/tailscale:v1.98.4";
+  # stacks were on :latest, which made a restart a silent upgrade. Started at
+  # the v1.98.4 they ran when they migrated; bumped deliberately since.
+  tailscaleImage = "docker.io/tailscale/tailscale:v1.106.4";
 
   cfg = config.my;
   obs = import ./observability.nix { inherit lib; };

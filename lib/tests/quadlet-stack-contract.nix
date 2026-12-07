@@ -296,7 +296,7 @@ let
       )
       (mustHave (!(has ":latest" ts.text)) "the sidecar image must be pinned, not :latest")
       # One pin in the helper serves every stack.
-      (mustHave (hasLine "Image=docker.io/tailscale/tailscale:v1.98.4" ts.text) "${s.name}-ts must run the shared tailscale:v1.98.4 pin")
+      (mustHave (hasLine "Image=docker.io/tailscale/tailscale:v1.106.4" ts.text) "${s.name}-ts must run the shared tailscale:v1.106.4 pin")
       # The old compose unit and its symlinks are gone.
       (mustHave (
         !(cfg.systemd.services ? "${s.name}-compose")
