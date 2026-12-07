@@ -155,19 +155,25 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # pi coding agent — consumed as an overlay in the dev shell ONLY
-    # (see modules/infra/devshell.nix), never in a host closure. The stock
-    # nixpkgs pi-coding-agent trips over NixOS's read-only, non-FHS store;
-    # pi.nix's wrapper redirects NPM_CONFIG_PREFIX to $XDG_DATA_HOME so pi
-    # can start. Tracks pi.nix's default branch (it follows upstream pi
-    # within a day or two and caches builds at pi.cachix.org); flake.lock
-    # still pins an exact rev, so bump it deliberately with
-    # `nix flake update pi-nix`. Pi moves too fast for a tag pin to be
-    # worth the manual babysitting, and this is dev-shell-only anyway.
-    pi-nix = {
-      url = "github:lukasl-dev/pi.nix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    # llm-agents.nix — numtide's daily-updated packages for AI coding agents.
+    # The source of claude-code, opencode and pi (as `pi-coding-agent`) on
+    # every host and in the dev shell, via lib/overlays/llm-agents.nix. These
+    # tools ship several releases a week; this input decouples their cadence
+    # from the nixpkgs pin, and one `just update-llm-agents` moves them all.
+    #
+    # NO `inputs.nixpkgs.follows`, for the same reason as noctalia: CI builds
+    # every package against the flake's own pinned nixpkgs-unstable and pushes
+    # it to cache.numtide.com (already in modules/infra/nix/caches.nix). A
+    # follows changes every derivation hash and turns each bump into a local
+    # build. The second nixpkgs in flake.lock is the price, and nothing else
+    # consumes it.
+    #
+    # Replaced lukasl-dev/pi.nix. Its reason to exist — a wrapper redirecting
+    # NPM_CONFIG_PREFIX out of the read-only store — is gone: pi now installs
+    # user-scope extensions with `npm install --prefix ~/.pi/agent/npm`, never
+    # into npm's global prefix. Note that llm-agents builds pi as a
+    # Bun-compiled binary, so extensions load under Bun, not Node.
+    llm-agents.url = "github:numtide/llm-agents.nix";
 
     # worktrunk (wt, the git-worktree CLI) — pinned ahead of our nixpkgs, which
     # carries 0.80.0. The agent integrations the workflow needs (`wt config
@@ -177,7 +183,7 @@
     # wraps the package its own flake builds with crane under the nixpkgs
     # attribute name. That overlay reaches the dev shell on every host and
     # (Darwin only) the workstations' pkgs — lumquat's host closure never
-    # carries worktrunk, matching pi.nix's dev-tool policy.
+    # carries worktrunk, matching the llm-agents dev-tool policy.
     #
     # TEMPORARY RELEASE PIN (BOX-145). Both changes the fork carried are now in
     # upstream's v0.78.0 — the Pi/oh-my-pi split (max-sixty/worktrunk#4135, the

@@ -21,10 +21,10 @@
 #                           output, so `nix fmt` works without them on PATH.
 #   * home-manager        — used to build this flake's HM output, nothing else.
 #   * nodejs              — a pinned Node version globally shadows a project's
-#                           own node. pi shells out to `npm`/`node` for
-#                           extension installs and the pi.nix wrapper adds them
-#                           to pi's own PATH, so this is belt-and-braces for a
-#                           stale invocation, not a general need.
+#                           own node. pi shells out to the `npm` on PATH for
+#                           extension installs, and cli-build-essentials.nix
+#                           provides one globally, so this is belt-and-braces
+#                           for a host with that flag off, not a general need.
 #
 { inputs, ... }:
 {
@@ -43,18 +43,19 @@
         config.allowUnfree = true;
       };
 
-      # pi, worktrunk and linear-cli are all pinned ahead of nixpkgs; the
-      # overlays are shared with the host builders (modules/infra/*-builder.nix)
-      # so the shell and the host cannot disagree about which build a name
-      # means. Before, the shell built its own copies here and a stale shell
+      # pi, claude-code, worktrunk and linear-cli are all pinned ahead of
+      # nixpkgs; the overlays are shared with the host builders
+      # (modules/infra/*-builder.nix) so the shell and the host cannot disagree
+      # about which build a name means. Before, the shell built its own copies here and a stale shell
       # could silently shadow the pinned binaries the host installs.
       #
       # Extend `unfreePkgs` rather than `pkgs`, because that is where the
-      # allowUnfree config lives — the pi, worktrunk and linear-cli overlays
-      # only define attributes, so they compose onto either without loss.
+      # allowUnfree config lives — these overlays only define attributes, so
+      # they compose onto either without loss.
       devPkgs = unfreePkgs.extend (
         pkgs.lib.composeManyExtensions [
-          (import ../../lib/overlays/pi.nix { inherit (inputs) pi-nix; })
+          (import ../../lib/overlays/llm-agents.nix { inherit (inputs) llm-agents; })
+          (import ../../lib/overlays/claude-code.nix)
           (import ../../lib/overlays/worktrunk.nix { inherit (inputs) worktrunk; })
           (import ../../lib/overlays/linear-cli.nix)
         ]
@@ -87,9 +88,9 @@
           # permissions problem. (In 1.5.0 the check is additionally gated on
           # PI_CODING_AGENT being set, so a bare shell shows the same message
           # even online.) `pi update` is not how pi moves here anyway: this
-          # shell's pi comes from the pi-nix overlay below and lives in the
-          # read-only store, so it updates with `just update-pi` — which bumps
-          # only the pi-nix input — never in place.
+          # shell's pi comes from the llm-agents overlay below and lives in the
+          # read-only store, so it updates with `just update-llm-agents` — which
+          # bumps only the llm-agents input — never in place.
           #
           # Extensions are a separate path and do work offline: `pi update
           # --extensions` re-resolves .pi/npm/ from the local lockfile without
@@ -115,10 +116,9 @@
           nixd
           nixfmt
           nixfmt-tree
-          # pi shells out to `npm`/`node` for extension installs; the pi.nix
-          # wrapper adds them to pi's own PATH, but keep them in the shell too
-          # so a stale/odd invocation can't hit `spawn npm ENOENT`. Same major
-          # as pi's runtime (lib/overlays/pi.nix).
+          # pi shells out to the `npm` on PATH for extension installs; keep one
+          # in the shell so a host without cli-build-essentials can't hit
+          # `spawn npm ENOENT`. Same major as cli-build-essentials.nix.
           nodejs_26
 
           # python3 is what `nix-config-utf8-guard` (a dotfiles script, run by
