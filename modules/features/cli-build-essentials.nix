@@ -36,7 +36,7 @@ _: {
           # configs; see the header for why it lives here.
           mcp-nixos
           nix-direnv # direnv integration for nix flakes/devShells
-          nodejs
+          nodejs_26 # same major as pi's runtime (lib/overlays/pi.nix); replaces nvm
           rustup # manages its own toolchains under ~/.rustup; see the NixOS half
           uv
         ];
