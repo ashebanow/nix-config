@@ -52,24 +52,35 @@
     # DankMaterialShell, which renamed itself to **Dux Shell** in 2.0 and moved
     # to its own org (`AvengeMedia/DankMaterialShell` -> `duxlabs-dev/dux-shell`).
     # The flake is still the source rather than nixpkgs' programs.dms-shell,
-    # which trails the release cadence (1.6.2 in nixpkgs against the flake's
-    # v2.0.0, re-checked 2026-10-22). `stable` is a branch, so flake.lock is
-    # what actually pins it; bump with `nix flake update dms`. The flake no
-    # longer ships quickshell — 2.0 needs one built from source with features
-    # nixpkgs' 0.3.1 lacks, and it brings its own (see flake.nix of dux-shell,
-    # `mkDmsShell`) rather than using pkgs.quickshell. See docs/adr/0003 and
-    # docs/adr/0005.
-    dms = {
-      url = "github:duxlabs-dev/dux-shell/stable";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    # which trails the release cadence. The flake no longer ships quickshell —
+    # 2.0 needs one built from source with features nixpkgs' 0.3.1 lacks, and
+    # it brings its own (see flake.nix of dux-shell, `mkDmsShell`) rather than
+    # using pkgs.quickshell. See docs/adr/0003 and docs/adr/0005.
+    #
+    # `master`, not `stable`, and NO `inputs.nixpkgs.follows` — both for the
+    # binary cache. Upstream's CI pushes to nix-cache.duxlabs.dev
+    # (modules/infra/nix/caches.nix), but only `master` builds stay cached:
+    # a `stable` commit's dms-shell was already pruned when checked
+    # (2026-12-07), and a follows changes every derivation hash, so either one
+    # turns yuzu's switch into a local Qt/C++ build of dux-qt-base, dux-files
+    # and the shell. The price of `master` is running a pre-release shell
+    # (2.2-beta at the switch); `nix flake update dms` takes whatever master
+    # is at that moment. The price of no follows is a second nixpkgs in
+    # flake.lock, which dux-files below shares rather than adding a third.
+    # A mismatch between that nixpkgs' Mesa/Qt and our /run/opengl-driver is
+    # the failure to suspect if the shell ever breaks on GPU init after an
+    # update. Bump with `nix flake update dms dux-files`, together.
+    dms.url = "github:duxlabs-dev/dux-shell/master";
 
     # Dux Files (dfiles) — the 2.0 file manager and an xdg-desktop-portal
     # FileChooser backend. Not in nixpkgs at any version, so the flake is the
-    # only source. `follows` is safe: it publishes no binary cache to invalidate.
+    # only source. Follows dms's nixpkgs, not ours: that keeps the two dux
+    # flakes on one extra nixpkgs between them, and upstream's cache carries
+    # dux-files built against dux-shell's nixpkgs (verified with a no-local-
+    # build fetch, 2026-12-07). Its own dux-qt-base input follows along.
     dux-files = {
       url = "github:duxlabs-dev/dux-files";
-      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.nixpkgs.follows = "dms/nixpkgs";
     };
 
     # Noctalia v5 — an alternative shell on the same niri session (see

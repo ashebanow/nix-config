@@ -219,3 +219,32 @@ boolean (`portal.preferred`) away if we want it.
   running shell.
 - **The GTK shim and `settings.ini` are unchanged.** Dux Shell still writes only
   `~/.config/gtk-{3,4}.0/dank-colors.css`.
+
+## Amendment (2026-12-07): `master` and duxlabs' binary cache
+
+The `stable` pin above is superseded. yuzu now tracks
+`github:duxlabs-dev/dux-shell/master` with duxlabs' cache
+(`nix-cache.duxlabs.dev`) enabled, and neither dux flake follows our nixpkgs.
+The reason is switch time: with `stable` + follows, every nixpkgs bump compiled
+dux-qt-base, dux-files and dms-shell (Qt/C++) locally on yuzu.
+
+A scratch flake pinned to the locked revisions, checked with
+`nix build --dry-run` and a no-local-build fetch, showed what is cached:
+
+- dms-shell is cached only for `master` commits. The locked `stable` commit
+  (`43255a4`) was already gone from the cache. Upstream's CI rebuilds `master`
+  every 3 hours and also prunes the cache.
+- dux-files and dux-qt-base are cached when built against dux-shell's nixpkgs,
+  so dux-files follows `dms/nixpkgs`. That leaves one extra nixpkgs in
+  flake.lock, not two.
+- The dux-files Home Manager module's default `package` is built from *our*
+  `pkgs`, which defeats the follows. The module now sets the flake's own
+  package explicitly.
+
+Costs accepted:
+
+- yuzu runs a pre-release shell (2.2-beta at the switch).
+- We trust duxlabs' CI signing key (`dux-1:…`) for what runs in the desktop
+  session.
+- The shell's Qt/Mesa come from a different nixpkgs than `/run/opengl-driver`.
+  Suspect that mismatch first if the shell fails at GPU init after an update.
