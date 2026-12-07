@@ -370,9 +370,9 @@
         unit orders after `podman.socket` and `linger-users`) that an agent host
         without containers should not have.
 
-        The exporter is `prometheus-podman-exporter`, packaged in
-        `lib/overlays/prometheus-podman-exporter.nix` because our pinned nixpkgs
-        does not contain it. It runs as `my.baseUsername` and talks to that
+        The exporter is `prometheus-podman-exporter`, from
+        nixpkgs (no NixOS module exists for it, so the agent module writes the
+        unit itself). It runs as `my.baseUsername` and talks to that
         user's **rootless** podman socket, so what it reports is the containers
         that account actually owns. A root exporter against a rootless socket
         reports an empty list, which is indistinguishable from "no containers

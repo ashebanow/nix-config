@@ -388,9 +388,8 @@ _: {
             # prometheus-podman-exporter speaks podman's own REST API, so what it
             # reports is labelled with the container names and pods this host
             # already thinks in, and it needs no cgroup or /sys/fs/cgroup access.
-            # (`cadvisor` was the fallback and was not needed: our nixpkgs lacks the
-            # exporter, so BOX-331 packages it in
-            # lib/overlays/prometheus-podman-exporter.nix.)
+            # (`cadvisor` was the fallback and was not needed. BOX-331 first
+            # packaged the exporter as an overlay; it now comes from nixpkgs.)
             #
             # ## Why it runs as the podman user, not root, and why that is the hard part
             #
