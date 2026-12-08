@@ -8,7 +8,12 @@
 # observability stack itself arrives with BOX-326 and its followers; until then
 # the host must evaluate and build so those tickets have something to target
 # while the physical bring-up (BOX-324) happens in parallel.
-{ lib, ... }: {
+{ config, lib, ... }:
+let
+  # Working storage on the second NVMe; see the fileSystems entry below.
+  mediaDir = "/srv/media";
+in
+{
   # Host identity
   my.hostName = "calamansi";
 
@@ -142,18 +147,16 @@
     efi.efiSysMountPoint = "/boot";
   };
 
-  # Second NVMe (HP FX900 Pro 512GB, serial HBSE34084700072): working storage
-  # for audio/video processing — format conversion, thumbnailing and similar
-  # jobs that read, write and throw away large files (BOX-398). It held the
-  # pre-NixOS Proxmox install, kept as a rollback until it was wiped on
-  # 2026-12-07: GPT, one ext4 partition labelled `media`, no reserved blocks.
+  # Second NVMe (HP FX900 Pro 512GB): working storage for audio/video
+  # processing — format conversion, thumbnailing and similar jobs that read,
+  # write and throw away large files. GPT, one ext4 partition labelled `media`.
   #
   # Here rather than in hardware-configuration.nix, which nixos-generate-config
   # owns. Scratch, not a system disk: `nofail` with a short device timeout so a
   # dead drive costs this mount and not the boot. `noatime` because transcoding
   # reads every file it touches. TRIM comes from the weekly fstrim timer
   # (NixOS default), not the `discard` mount option.
-  fileSystems."/srv/media" = {
+  fileSystems.${mediaDir} = {
     device = "/dev/disk/by-uuid/9e50eff7-1600-4e38-871b-bef9e6302292";
     fsType = "ext4";
     options = [
@@ -165,7 +168,7 @@
 
   # The root of a fresh ext4 belongs to root; the container operator does the
   # processing, so hand it over.
-  systemd.tmpfiles.rules = [ "d /srv/media 0755 podman users -" ];
+  systemd.tmpfiles.rules = [ "d ${mediaDir} 0755 ${config.my.baseUsername} users -" ];
 
   # Non-hardware defaults
   networking.useDHCP = lib.mkDefault true;
