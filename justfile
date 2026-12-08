@@ -413,6 +413,41 @@ linear-bump tag:
     echo "Next: nix build the devshell, then commit nix-config ($overlay) and dotfiles (home/dot_agents/skills/linear-cli)."
     git --no-pager diff --stat -- "$overlay"
 
+# Rewrites `version` and both per-system hashes in lib/overlays/bws.nix for a
+# bitwarden/sdk-sm `bws-vX.Y.Z` release. Hashes come from upstream's published
+# checksums file, not from whatever the download happens to be.
+#
+# Usage: just bws-bump 2.2.0
+[group('nix')]
+bws-bump version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ver="{{version}}"; ver="${ver#v}"
+    overlay="lib/overlays/bws.nix"
+    sums="$(curl -fsSL "https://github.com/bitwarden/sdk-sm/releases/download/bws-v${ver}/bws-sha256-checksums-${ver}.txt")" \
+      || { echo "no bws-v${ver} release (or no checksums file)" >&2; exit 1; }
+    grep -q '^  version = "' "$overlay" || { echo "no version line in $overlay" >&2; exit 1; }
+
+    echo "bws-bump: ${ver}"
+    tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
+    awk -v ver="$ver" '/^  version = "/ { sub(/"[^"]*"/, "\"" ver "\"") } { print }' "$overlay" > "$tmp" && cp "$tmp" "$overlay"
+
+    # One hash per target; the hash line directly follows its target line.
+    for target in $(awk -F'"' '/^ +target = "/ { print $2 }' "$overlay"); do
+      hex="$(awk -v f="bws-${target}-${ver}.zip" '$2 == f { print $1 }' <<< "$sums")"
+      [[ -n "$hex" ]] || { echo "no checksum for bws-${target}-${ver}.zip" >&2; exit 1; }
+      hash="$(nix hash convert --hash-algo sha256 --to sri "$hex")"
+      echo "  ${target}: ${hash}"
+      awk -v t="$target" -v h="$hash" '
+        $0 ~ "^ +target = \"" t "\"" { armed = 1 }
+        armed && /hash = "/ { sub(/"[^"]*"/, "\"" h "\""); armed = 0 }
+        { print }' "$overlay" > "$tmp" && cp "$tmp" "$overlay"
+    done
+
+    echo
+    echo "Next: build a host that uses it (nix build .#darwinConfigurations.<host>.system), then commit $overlay."
+    git --no-pager diff --stat -- "$overlay"
+
 # ===== MISC =====
 
 # Build the zmx binary (standalone, from the zmx repo)
