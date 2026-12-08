@@ -161,6 +161,7 @@ let
           quadlet-nix.nixosModules.default
           # Inert until a host sets `disko.devices` (its disko.nix, below).
           disko.nixosModules.disko
+          ./disko-device-check.nix
           (hostDir + "/configuration.nix")
           (hostDir + "/hardware-configuration.nix")
           { nixpkgs.overlays = overlays; }
