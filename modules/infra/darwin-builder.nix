@@ -69,6 +69,10 @@ let
   # source of `pkgs.linear-cli`. Installed by cli-vcs-tools.nix.
   linearCliOverlay = import ../../lib/overlays/linear-cli.nix;
 
+  # bws: nixpkgs' build is unfree, so it is never cached and compiled locally
+  # on every nixpkgs bump; this takes upstream's release binary instead.
+  bwsOverlay = import ../../lib/overlays/bws.nix;
+
   # claude-code, opencode and pi-coding-agent: nixpkgs trails these CLIs'
   # several-releases-a-week cadence, so they come from numtide's daily
   # llm-agents builds (cache.numtide.com). Installed by
@@ -205,6 +209,7 @@ let
           nixpkgs.overlays = [
             worktrunkOverlay
             linearCliOverlay
+            bwsOverlay
             llmAgentsOverlay
             claudeCodeOverlay
           ];

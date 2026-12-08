@@ -30,6 +30,9 @@ let
   overlays = [
     (import ../../lib/overlays/worktrunk.nix { inherit (inputs) worktrunk; })
     (import ../../lib/overlays/linear-cli.nix)
+    # bws from upstream's release binaries: nixpkgs' is unfree, so never in
+    # cache.nixos.org, and was a Rust build on every host per nixpkgs bump.
+    (import ../../lib/overlays/bws.nix)
     # claude-code, opencode and pi from numtide's daily llm-agents builds
     # rather than the nixpkgs pin. Reaches a host via cli-ai-tools.nix.
     (import ../../lib/overlays/llm-agents.nix { inherit (inputs) llm-agents; })
