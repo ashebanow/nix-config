@@ -14,6 +14,7 @@ let
     home-manager
     determinate
     quadlet-nix
+    disko
     ;
   system = "x86_64-linux";
 
@@ -70,6 +71,10 @@ let
       hostDir = ../../hosts/${hostName};
       capabilitiesPath = hostDir + "/capabilities.nix";
       hostHasCapabilities = builtins.pathExists capabilitiesPath;
+      # The host's disk layout (docs/adr/0008). When present it owns every
+      # fileSystems / swapDevices / LUKS entry for the host's disks.
+      diskoPath = hostDir + "/disko.nix";
+      hostHasDisko = builtins.pathExists diskoPath;
 
       # Wire home-manager into NixOS activation so `nixos-rebuild switch`
       # applies it for the primary user.
@@ -154,11 +159,14 @@ let
           determinate.nixosModules.default
           # Inert until a feature sets `virtualisation.quadlet.enable`.
           quadlet-nix.nixosModules.default
+          # Inert until a host sets `disko.devices` (its disko.nix, below).
+          disko.nixosModules.disko
           (hostDir + "/configuration.nix")
           (hostDir + "/hardware-configuration.nix")
           { nixpkgs.overlays = overlays; }
           hmUserModule
         ]
+        ++ lib.optionals hostHasDisko [ diskoPath ]
         ++ lib.optionals remoteBuilder [ ./remote-builder.nix ]
         ++ deferredNixosModules;
       };
