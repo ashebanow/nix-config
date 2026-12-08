@@ -60,6 +60,11 @@ in
               type = "filesystem";
               format = "ext4";
               mountpoint = "/";
+              # Not disko's default `[ "defaults" ]`: NixOS adds
+              # `x-initrd.mount` to `/`, and the two would merge into
+              # `x-initrd.mount,defaults` rather than the bare
+              # `x-initrd.mount` the hand-written entry produced.
+              mountOptions = [ ];
             };
           };
           swap = {
