@@ -22,10 +22,15 @@
 #           p2 root start 2101248  3980241096 sectors (the rest)
 #           p3 swap start 3982342344  18454944 sectors (9227472 KiB)
 #   media   p1 data start 2048     1000212480 sectors (to the aligned end)
-# A format reproduces the sizes; the ESP would start at 1 MiB rather than
-# 2 MiB (sgdisk's default alignment), shifting root by 1 MiB.
+# A format reproduces the partitions, not the exact sectors. The ESP (1 GiB)
+# and media data are exact. The ESP would start at 1 MiB rather than 2 MiB
+# (sgdisk's default alignment), and root's end is aligned down to 1 MiB, so
+# root shifts and swap (the remainder) comes out within a couple of MiB of
+# today's 9227472 KiB. Nothing reads these sizes outside a format.
 let
   byUuid = uuid: "/dev/disk/by-uuid/${uuid}";
+  # Today's swap partition size; root ends this far before the disk's end.
+  swapSize = "9227472K";
 in
 {
   disko.devices.disk = {
@@ -54,7 +59,7 @@ in
             priority = 2;
             type = "8300";
             # Everything but the swap partition at the end of the disk.
-            end = "-9227472K";
+            end = "-${swapSize}";
             device = byUuid "0855a02b-787f-44bb-8864-a79e45945daa";
             content = {
               type = "filesystem";
