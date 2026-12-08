@@ -60,11 +60,12 @@ in
               type = "filesystem";
               format = "ext4";
               mountpoint = "/";
-              # Not disko's default `[ "defaults" ]`: NixOS adds
-              # `x-initrd.mount` to `/`, and the two would merge into
-              # `x-initrd.mount,defaults` rather than the bare
-              # `x-initrd.mount` the hand-written entry produced.
-              mountOptions = [ ];
+              # disko's default mountOptions `[ "defaults" ]` merge with the
+              # `x-initrd.mount` NixOS adds to `/`, so fstab reads
+              # `x-initrd.mount,defaults` where the hand-written entry gave
+              # `x-initrd.mount`. Accepted as the one expected difference in
+              # the step A gate: `defaults` is what `/` was mounted with
+              # anyway, and `[ ]` is rejected by fileSystems' non-empty type.
             };
           };
           swap = {
