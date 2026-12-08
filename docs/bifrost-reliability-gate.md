@@ -30,6 +30,27 @@ feels off.
 
 ## Run log
 
+### 2026-12-07 — bifrost v2.8.0 — **7/7 PASS**
+
+Full run on lumquat after the v2.3.0 → v2.8.0 upgrade (PR #75), qwen freshly restarted
+by the same switch.
+
+| check | result | detail |
+|---|---|---|
+| `attribution` | **PASS** | log row attributed to `gate` (`virtual_key_id=vk-gate`) |
+| `stream-body-over-12kb` | **PASS** | 18 KB body, 115 chunks, 20.6 s |
+| `prompt-100k-tokens` | **PASS** | 527 KB body, 120 022 prompt_tokens, `finish=length`, 816 s cold; 8 s re-run warm |
+| `long-sustained-stream` | **PASS** | 3992 chunks, 15 735 chars, 335 s, max gap 0.5 s |
+| `tool-roundtrip-anthropic` | **PASS** | tool_call → result → "18°C" |
+| `tool-roundtrip-deepseek` | **PASS** | reasoning 48 chars, tool_call → result → "18°C" |
+| `tool-roundtrip-deepseek-thinking` | **PASS** | reasoning 78 chars, tool_call → result |
+
+**`prompt-100k-tokens` timing depends on llama-server's prompt cache, not the gateway.**
+The check sends the same prompt every run, so a slot that still holds it reuses the KV
+prefix. Cold, with qwen just restarted, it took 816 s, the true ~160 tok/s prefill. An
+immediate re-run took 8 s. The 205 s in the 2026-10-17 entry was therefore a partial
+cache hit, not a faster stack. Compare runs only from the same cache state.
+
 ### 2026-10-17 — bifrost v2.3.0 — **7/7 PASS**
 
 Full run on lumquat after the upgrade, with dashboard auth on; the thinking check was

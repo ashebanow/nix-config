@@ -52,24 +52,35 @@
     # DankMaterialShell, which renamed itself to **Dux Shell** in 2.0 and moved
     # to its own org (`AvengeMedia/DankMaterialShell` -> `duxlabs-dev/dux-shell`).
     # The flake is still the source rather than nixpkgs' programs.dms-shell,
-    # which trails the release cadence (1.6.2 in nixpkgs against the flake's
-    # v2.0.0, re-checked 2026-10-22). `stable` is a branch, so flake.lock is
-    # what actually pins it; bump with `nix flake update dms`. The flake no
-    # longer ships quickshell — 2.0 needs one built from source with features
-    # nixpkgs' 0.3.1 lacks, and it brings its own (see flake.nix of dux-shell,
-    # `mkDmsShell`) rather than using pkgs.quickshell. See docs/adr/0003 and
-    # docs/adr/0005.
-    dms = {
-      url = "github:duxlabs-dev/dux-shell/stable";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    # which trails the release cadence. The flake no longer ships quickshell —
+    # 2.0 needs one built from source with features nixpkgs' 0.3.1 lacks, and
+    # it brings its own (see flake.nix of dux-shell, `mkDmsShell`) rather than
+    # using pkgs.quickshell. See docs/adr/0003 and docs/adr/0005.
+    #
+    # `master`, not `stable`, and NO `inputs.nixpkgs.follows` — both for the
+    # binary cache. Upstream's CI pushes to nix-cache.duxlabs.dev
+    # (modules/infra/nix/caches.nix), but only `master` builds stay cached:
+    # a `stable` commit's dms-shell was already pruned when checked
+    # (2026-12-07), and a follows changes every derivation hash, so either one
+    # turns yuzu's switch into a local Qt/C++ build of dux-qt-base, dux-files
+    # and the shell. The price of `master` is running a pre-release shell
+    # (2.2-beta at the switch); `nix flake update dms` takes whatever master
+    # is at that moment. The price of no follows is a second nixpkgs in
+    # flake.lock, which dux-files below shares rather than adding a third.
+    # A mismatch between that nixpkgs' Mesa/Qt and our /run/opengl-driver is
+    # the failure to suspect if the shell ever breaks on GPU init after an
+    # update. Bump with `nix flake update dms dux-files`, together.
+    dms.url = "github:duxlabs-dev/dux-shell/master";
 
     # Dux Files (dfiles) — the 2.0 file manager and an xdg-desktop-portal
     # FileChooser backend. Not in nixpkgs at any version, so the flake is the
-    # only source. `follows` is safe: it publishes no binary cache to invalidate.
+    # only source. Follows dms's nixpkgs, not ours: that keeps the two dux
+    # flakes on one extra nixpkgs between them, and upstream's cache carries
+    # dux-files built against dux-shell's nixpkgs (verified with a no-local-
+    # build fetch, 2026-12-07). Its own dux-qt-base input follows along.
     dux-files = {
       url = "github:duxlabs-dev/dux-files";
-      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.nixpkgs.follows = "dms/nixpkgs";
     };
 
     # Noctalia v5 — an alternative shell on the same niri session (see
@@ -99,23 +110,26 @@
     # as a system service) and a home-manager module (installs the client for
     # one account). Reaches hosts via modules/features/rex.nix.
     #
-    # `preview`, not `snapshot`. These track different version lines:
+    # `stable`, not `preview` or `snapshot`. These track different version lines:
     #
     #   snapshot  0.0.<unix-ts>-g<sha>   built from every change
-    #   preview   0.1.0-preview.N
-    #   stable    (nothing published yet — the blob 404s)
+    #   preview   1.0.x-preview.N        ahead of the app's releases
+    #   stable    1.0.x                  what the app itself ships
     #
-    # The Rex APP is on the 0.1.0 line, so a snapshot server is a different API
-    # revision from it. On snapshot 0.0.1794251415-g6f8e4c the server spoke API
-    # revision 12 while preview 0.1.0-preview.19 speaks 14, and the app's block
+    # The Rex APP is on stable (1.0.1 when this moved off preview, 2026-12-07,
+    # with preview already at 1.0.2-preview.1). A server ahead of the app is
+    # the same skew risk as the snapshot incident below, from back when the
+    # app was on the 0.1.0 preview line and stable did not exist yet: on
+    # snapshot 0.0.1794251415-g6f8e4c the server spoke API revision 12 while
+    # preview 0.1.0-preview.19 spoke 14, and the app's block
     # data channel failed its TLS handshake and retried forever — the control
     # channel negotiated down and worked, which made the server look healthy
     # while every terminal spun. The CLI masked it completely, because the
     # pinned CLI was revision 12 too.
     #
-    # So keep this on the same line as the app. If the app is ever older than
-    # preview, a data-channel handshake failure like that is version skew
-    # first, and configuration second.
+    # So keep this on the same channel as the app. If the app is ever older
+    # than the server, a data-channel handshake failure like that is version
+    # skew first, and configuration second.
     #
     # The channel URL always serves the newest release, but Nix records the
     # release's immutable URL in flake.lock, so a lock keeps working after
@@ -131,7 +145,7 @@
     # home-manager defines, and get them from our own instance), and the NixOS
     # module takes `config`, `lib` and `pkgs` from the host being built. Its
     # `package` default still resolves the flake's own prebuilt derivation.
-    rex.url = "https://pkgs.superlogical.com/rex/nix/preview.tar.gz";
+    rex.url = "https://pkgs.superlogical.com/rex/nix/stable.tar.gz";
 
     # Quadlet for NixOS — container workloads as systemd units generated by
     # podman's own generator at *build* time (docs/adr/0002, docs/adr/0007).
@@ -175,8 +189,8 @@
     # Bun-compiled binary, so extensions load under Bun, not Node.
     llm-agents.url = "github:numtide/llm-agents.nix";
 
-    # worktrunk (wt, the git-worktree CLI) — pinned ahead of our nixpkgs, which
-    # carries 0.80.0. The agent integrations the workflow needs (`wt config
+    # worktrunk (wt, the git-worktree CLI) — pinned to upstream's release tag; our
+    # nixpkgs currently carries the same 0.83.0. The agent integrations the workflow needs (`wt config
     # plugins pi`, .codex, .opencode) only exist from 0.77.0, so the pin keeps
     # us clear of that floor regardless of what nixpkgs settles on.
     # Upstream publishes no `overlays` output, so lib/overlays/worktrunk.nix
@@ -203,7 +217,7 @@
     # not at all, so bumping is a two-step job: run the recipe, then grep this
     # repo for the old tag and fix whatever prose still names it.
     worktrunk = {
-      url = "github:max-sixty/worktrunk/v0.82.0";
+      url = "github:max-sixty/worktrunk/v0.83.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };

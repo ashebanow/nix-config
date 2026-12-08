@@ -111,9 +111,9 @@
 }:
 let
   # The sidecar every stack runs, one pin to bump. A tag, never :latest: the
-  # stacks were on :latest, which made a restart a silent upgrade; this is the
-  # version they were running when they migrated.
-  tailscaleImage = "docker.io/tailscale/tailscale:v1.98.4";
+  # stacks were on :latest, which made a restart a silent upgrade. Started at
+  # the v1.98.4 they ran when they migrated; bumped deliberately since.
+  tailscaleImage = "docker.io/tailscale/tailscale:v1.106.4";
 
   cfg = config.my;
   obs = import ./observability.nix { inherit lib; };
@@ -131,6 +131,14 @@ let
 
   secretsUnit = "${name}-secrets";
   secretsDir = "/run/${secretsUnit}";
+  # The hosts `bws` talks to: the token exchange, then the secrets API.
+  bwsDnsWait = import ./wait-for-dns.nix {
+    inherit pkgs;
+    hosts = [
+      "identity.bitwarden.com"
+      "vault.bitwarden.com"
+    ];
+  };
   # The shell driver's backing files: a subdirectory, because its `list` command
   # is `ls` of it and the readiness marker must not look like a secret.
   dataDir = "${secretsDir}/data";
@@ -575,6 +583,10 @@ in
         # A boot-time BWS fetch can lose a race with DNS; the containers are
         # waiting on the marker, so retry rather than leave them waiting.
         Restart = "on-failure";
+        # A switch that restarts the network stack races this unit's restart;
+        # the retry above recovers, but too late for switch-to-configuration,
+        # which reports the failed job (lib/wait-for-dns.nix).
+        ExecStartPre = "${bwsDnsWait}";
         RestartSec = "30s";
         User = user;
         Environment = [

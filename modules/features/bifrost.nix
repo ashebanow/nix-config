@@ -152,7 +152,7 @@ _: {
         app = {
           secrets = appSecrets;
           containerConfig = {
-            Image = "docker.io/maximhq/bifrost:v2.3.0";
+            Image = "docker.io/maximhq/bifrost:v2.8.0";
             Volume = [
               "bifrost_bifrost-data:/app/data"
               # Bifrost never writes it; `source_of_truth: "config.json"` means

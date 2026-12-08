@@ -5,6 +5,11 @@ let
     "https://cache.nixos.org/"
     "https://cache.numtide.com"
     "https://devenv.cachix.org"
+    # duxlabs' CI cache for dux-shell (dms), dux-files and dux-qt-base. Only
+    # hits while those inputs keep their own nixpkgs and dms tracks `master`;
+    # see the dms input in flake.nix. Trusting this key means trusting
+    # duxlabs' CI for what runs in yuzu's desktop session.
+    "https://nix-cache.duxlabs.dev"
   ];
   keys = [
     "cache.flakehub.com-3:hJuILl5sVK4iKm86JzgdXW12Y2Hwd5G07qKtHTOcDCM="
@@ -15,6 +20,7 @@ let
     "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
     "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
     "devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw="
+    "dux-1:lrBykuzHKu9F6WsCbK83C9/uOrfqUY1kflRZtrUcMF0="
   ];
 in
 {

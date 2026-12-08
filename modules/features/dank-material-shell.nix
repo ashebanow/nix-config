@@ -138,6 +138,13 @@
 
         programs.dux-files = {
           enable = true;
+          # The flake's own build, not the module's default. That default is
+          # callPackage'd from *our* pkgs, so it ignores the dux-files input's
+          # nixpkgs follows and only hits nix-cache.duxlabs.dev when our
+          # nixpkgs happens to match a rev duxlabs' CI built. This one is
+          # built against dms's nixpkgs, which is what their cache carries
+          # (see the dms input in flake.nix).
+          package = inputs.dux-files.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
           # Same reasoning as the shell: dfiles is an autostart *of the niri
           # session*, not of anything graphical-session.target reaches.
