@@ -43,6 +43,12 @@ Repeatability means `nixos-anywhere --flake .#<host>` can rebuild a host, and ea
 by disko's install test on calamansi, not by wiping a real machine. That test cannot exercise TPM2,
 so lumquat's TPM2 unlock is only proven on hardware.
 
-Whether the first switch keeps today's UUID paths through `device` overrides, or relabels the GPT
-partitions to disko's names first, is the switchover procedure's decision (BOX-403). Either way, a
-layout's mount paths and the live disks must agree before a host switches.
+**Each host switches in two steps (BOX-403).** Step A adopts the disks with `device` overrides that
+point at today's `by-uuid` paths, so the generated fstab, initrd fstab and crypttab are byte-identical
+to the hand-written ones. Step B renames the GPT partitions live (`sgdisk -c`, metadata only), then
+drops the overrides. Step B is not optional: a layout that pins today's UUIDs cannot reinstall a
+host, because a fresh format makes new UUIDs. A GPT rename changes no UUID, so every older generation
+still boots after it.
+
+Every PR that changes a host's disks merges only after it has been deployed from its branch to that
+host and rebooted cleanly, so `main` never holds a disk config that has not booted on its host.
