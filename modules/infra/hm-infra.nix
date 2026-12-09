@@ -78,6 +78,11 @@
     # package is unfree and nixpkgs' allowUnfree is not threaded into this
     # Home Manager module's `pkgs` argument.
     export PATH="${config.my.bwsBinDir}''${PATH:+:$PATH}"
+    # `chezmoi init` clones with real git when it is on PATH and falls back to
+    # its built-in go-git otherwise. go-git fails the clone with "chezmoi: entry
+    # not found" on the dotfiles repo, whose .gitmodules names a `fonts`
+    # submodule with no gitlink in the tree; git ignores it (BOX-421).
+    export PATH="${pkgs.git}/bin:$PATH"
     # Templates call bws (bitwardenSecrets), and a switch that restarts the
     # network stack runs this activation while DNS is briefly down; apply then
     # fails and so does the switch. Wait it out first (lib/wait-for-dns.nix).
