@@ -17,7 +17,9 @@
 # These live here rather than in ~/.justfile because they make no sense
 # on non-lumquat machines.
 
-import "~/.justfile"
+# Optional (`import?`): the servers have no ~/.justfile, and recipes such as
+# install-host must still run there.
+import? "~/.justfile"
 
 # ===== FLAKE =====
 
@@ -301,14 +303,14 @@ bootstrap-bws HOST="lumquat":
 secrets-check reason="operator: manual manifest check":
     SECRETSPEC_REASON="{{reason}}" secretspec check -f secretspec.toml -P production --no-prompt
 
-# Turn a bare NixOS install into a configured host. Run from a dev machine; the
-# target needs nothing but stock NixOS (no just, no dotfiles, no checkout, no
-# root SSH, no key yet). The password is typed once into ssh's own prompt.
-# Usage: just provision <host> <address> [branch]
-# See docs/runbooks/provision-new-host.md.
+# Install or reinstall a server with nixos-anywhere: formats every disk in the
+# host's disko layout. Run on calamansi (lumquat for calamansi) from a clean
+# checkout, via the devshell: `nix develop -c just install-host lumquat
+# 10.40.0.87 --dry-run`. Flags: --new-hardware, --dry-run.
+# See docs/runbooks/install-or-reinstall-a-server.md.
 [group('secrets')]
-provision host address branch="main":
-    scripts/provision-host.sh --host {{host}} --address {{address}} --branch {{branch}}
+install-host host address *flags:
+    scripts/install-host.sh {{host}} {{address}} {{flags}}
 
 # Re-resolve BWS -> the file-backed secrets in /run/secrets, then re-login the
 # things that cache those values at boot:
