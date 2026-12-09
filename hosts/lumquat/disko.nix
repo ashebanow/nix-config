@@ -3,8 +3,7 @@
 # Describes the system disk exactly as it is; the NixOS module only generates
 # fileSystems and boot.initrd.luks.devices from it. No real disk is formatted
 # unless the disko CLI or nixos-anywhere is run against this host; the
-# disko-lumquat flake check formats only virtual disks in a VM (and cannot
-# pass until step B drops the by-uuid overrides below).
+# disko-lumquat flake check formats only virtual disks in a VM.
 #
 # Only the Samsung 9100 Pro. The second NVMe (Lexar NQ790, serial
 # QHM541R002778P220Q) holds Windows and must NEVER appear in this file: a
@@ -13,21 +12,18 @@
 # The disk's `device` is its by-id path (model + serial), used only when
 # formatting, so a format can only ever hit the drive it names.
 #
-# STEP A (BOX-415): each partition's `device` is overridden to today's by-uuid
-# path (the ESP's vfat UUID, the LUKS header UUID), so fstab and crypttab are
-# what the hand-written entries produced. Step B (BOX-416) renames the GPT
-# partitions live to `disk-system-{esp,crypt}` and deletes every `byUuid`
-# override; until then the layout cannot reinstall the host (a fresh format
-# makes new UUIDs).
+# The ESP mounts, and the LUKS container unlocks, by disko's GPT partition
+# names (`/dev/disk/by-partlabel/disk-system-{esp,crypt}`), which the live
+# partitions were renamed to in BOX-416; step A (BOX-415) had adopted them by
+# UUID first. Only partition names survive a reformat, so this is what lets
+# nixos-anywhere reinstall the host from this file.
 #
 # Geometry (512-byte sectors, read 2026-12-08):
 #   p1 ESP   start 4096     2097152 sectors (1 GiB)
 #   p2 crypt start 2101248  3904927854 sectors (the rest)
 # A format reproduces the ESP size; it would start at 1 MiB rather than 2 MiB
 # (sgdisk's default alignment), and the LUKS partition takes the rest.
-let
-  byUuid = uuid: "/dev/disk/by-uuid/${uuid}";
-in
+{ lib, ... }:
 {
   disko.devices.disk.system = {
     type = "disk";
@@ -39,7 +35,6 @@ in
           priority = 1;
           type = "EF00";
           size = "1G";
-          device = byUuid "8A6E-4E07";
           content = {
             type = "filesystem";
             format = "vfat";
@@ -49,7 +44,6 @@ in
         crypt = {
           type = "8300";
           size = "100%";
-          device = byUuid "2363ecb6-9c4e-4c6a-a948-1e5e24089470";
           content = {
             type = "luks";
             # The mapper name every generation since install has unlocked to.
@@ -75,5 +69,20 @@ in
         };
       };
     };
+  };
+
+  # The disko-lumquat install test (modules/infra/disko-test.nix). Its VM has
+  # no TPM, so the installed system drops the tpm2-device option and falls
+  # back to the passphrase prompt — the same path as typing it at lumquat's
+  # console. The test types `secretsecret`, which disko's test writes to
+  # /tmp/secret.key before formatting; the prompt is read by OCR, the way
+  # disko's own luks-interactive-login test does it.
+  disko.tests = {
+    extraConfig.boot.initrd.luks.devices.luks-root.crypttabExtraOpts = lib.mkForce [ ];
+    enableOCR = true;
+    bootCommands = ''
+      machine.wait_for_text("[Pp]assphrase for")
+      machine.send_chars("secretsecret\n")
+    '';
   };
 }

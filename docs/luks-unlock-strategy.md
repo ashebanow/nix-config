@@ -32,19 +32,30 @@ re-enroll with `0+7` for added boot chain integrity verification.
 
 ### NixOS Configuration
 
-Declared in `hardware-configuration.nix`:
+Declared in `hosts/lumquat/disko.nix` (docs/adr/0008), which generates the
+`boot.initrd.luks.devices.luks-root` entry from the layout:
 
 ```nix
-boot.initrd.luks.devices.luks-root = {
-  device = "/dev/disk/by-uuid/2363ecb6-9c4e-4c6a-a948-1e5e24089470";
-  crypttabExtraOpts = ["tpm2-device=auto"];  # declares TPM2 intent for initrd
+crypt = {
+  type = "8300";
+  size = "100%";
+  content = {
+    type = "luks";
+    name = "luks-root";
+    passwordFile = "/tmp/secret.key";                   # read only when formatting
+    settings.crypttabExtraOpts = [ "tpm2-device=auto" ]; # declares TPM2 intent for initrd
+    content = { type = "filesystem"; format = "ext4"; mountpoint = "/"; };
+  };
 };
 ```
+
+The partition is found by its GPT name, `/dev/disk/by-partlabel/disk-system-crypt`,
+which survives a reinstall; the LUKS UUID does not.
 
 An activation-time check warns if TPM2 enrollment is missing:
 
 ```
-⚠  WARNING: No systemd-tpm2 token found on /dev/disk/by-uuid/...
+⚠  WARNING: No systemd-tpm2 token found on /dev/disk/by-partlabel/disk-system-crypt
 TPM2 auto-unlock will NOT work.
 To enroll: sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=0 ...
 ```
@@ -59,7 +70,7 @@ Run once on lumquat (or after firmware updates that change PCR 0):
 
 ```bash
 sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=0 \
-  /dev/disk/by-uuid/2363ecb6-9c4e-4c6a-a948-1e5e24089470
+  /dev/disk/by-partlabel/disk-system-crypt
 ```
 
 `--wipe-slot=tpm2` replaces any existing TPM2 keyslot, making this safely
@@ -69,11 +80,11 @@ repeatable. The original passphrase keyslot is **preserved** as a fallback.
 
 ```bash
 # List LUKS keyslots — should show a new systemd-tpm2 token
-cryptsetup luksDump /dev/disk/by-uuid/2363ecb6-9c4e-4c6a-a948-1e5e24089470 | grep -A5 "Token"
+cryptsetup luksDump /dev/disk/by-partlabel/disk-system-crypt | grep -A5 "Token"
 
 # Test TPM unlock manually (before rebooting)
 systemd-cryptsetup attach luks-root \
-  /dev/disk/by-uuid/2363ecb6-9c4e-4c6a-a948-1e5e24089470 - tpm2-device=auto
+  /dev/disk/by-partlabel/disk-system-crypt - tpm2-device=auto
 ```
 
 ## Future: Tang (Network-Bound Disk Encryption)
@@ -111,7 +122,7 @@ Then enroll:
 ```bash
 # Generate random key, add to LUKS, encrypt with Tang
 dd if=/dev/urandom bs=32 count=1 of=/tmp/luks-key
-cryptsetup luksAddKey /dev/disk/by-uuid/2363ecb6-9c4e-4c6a-a948-1e5e24089470 /tmp/luks-key
+cryptsetup luksAddKey /dev/disk/by-partlabel/disk-system-crypt /tmp/luks-key
 clevis encrypt tang '{"url":"http://<tang-server-lan-ip>"}' < /tmp/luks-key > luks-root.jwe
 rm /tmp/luks-key
 ```
@@ -137,7 +148,7 @@ the console, re-run the enrollment command:
 
 ```bash
 sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=0 \
-  /dev/disk/by-uuid/2363ecb6-9c4e-4c6a-a948-1e5e24089470
+  /dev/disk/by-partlabel/disk-system-crypt
 ```
 
 ## Rollback
@@ -145,7 +156,7 @@ sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=0 \
 To undo TPM2 enrollment:
 
 ```bash
-sudo systemd-cryptenroll /dev/disk/by-uuid/2363ecb6-9c4e-4c6a-a948-1e5e24089470 --wipe-slot=tpm2
+sudo systemd-cryptenroll /dev/disk/by-partlabel/disk-system-crypt --wipe-slot=tpm2
 ```
 
 NixOS config rollback: delete the `boot.initrd.luks.devices.luks-root`
