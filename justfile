@@ -450,6 +450,43 @@ bws-bump version:
     echo "Next: build a host that uses it (nix build .#darwinConfigurations.<host>.system), then commit $overlay."
     git --no-pager diff --stat -- "$overlay"
 
+# ===== DOTFILES =====
+
+# Deploy the chezmoi dotfiles on this machine, whichever way it applies them:
+#
+#   - Home Manager applies them (chezmoiActivation, today lumquat): pull the
+#     dotfiles repo, then restart home-manager-<user>.service. `nh os switch`
+#     alone does neither: it never pulls, and it restarts the unit only when
+#     the Home Manager generation changes (modules/infra/hm-infra.nix). The
+#     restart reuses the unit's BWS credential; `chezmoi apply --force`
+#     overwrites hand edits.
+#   - Applied by hand (the Macs and NixOS desktops, token from the login
+#     keyring): `chezmoi update`, which pulls and applies.
+#   - No chezmoi source (calamansi, by design): refuse.
+
+# Pull the dotfiles and apply them on this machine
+[group('dotfiles')]
+dotfiles:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    src="$HOME/.local/share/chezmoi"
+    [[ -d "$src/.git" ]] || { echo "$(hostname): no chezmoi source at $src; this machine has no chezmoi dotfiles" >&2; exit 1; }
+    unit="home-manager-$USER.service"
+    gen=""
+    if command -v systemctl >/dev/null; then
+      gen=$(systemctl show -p ExecStart --value "$unit" 2>/dev/null \
+        | grep -o '/nix/store/[^ ]*-home-manager-generation' | head -1) || true
+    fi
+    if [[ -n "$gen" ]] && grep -q chezmoiApply "$gen/activate"; then
+      echo "$unit applies chezmoi: pulling, then restarting it"
+      git -C "$src" pull --ff-only
+      since=$(date '+%F %T')
+      sudo systemctl restart "$unit"
+      journalctl -u "$unit" -S "$since" --no-pager -o cat
+    else
+      chezmoi update
+    fi
+
 # ===== MISC =====
 
 # Build the zmx binary (standalone, from the zmx repo)

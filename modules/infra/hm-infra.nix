@@ -1,7 +1,9 @@
 # Home Manager infrastructure for podman user.
 #
-# Also installs chezmoi and applies it on every HM activation (which runs
-# on every `nh os switch` via the home-manager NixOS module). Lumquat is a
+# Also installs chezmoi and applies it on every HM activation. That is not
+# every `nh os switch`: home-manager-<user>.service runs at boot and is
+# restarted by a switch only when the Home Manager generation changes, and
+# nothing here pulls the dotfiles repo. `just dotfiles` does both. Lumquat is a
 # chezmoi-managed headless host: `programs.chezmoi` does not exist upstream,
 # so the wiring is home.packages + a home.activation entry. The init is
 # guarded by the presence of the chezmoi source repo so it is idempotent,
