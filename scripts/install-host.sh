@@ -278,7 +278,7 @@ fi
   || die "that is not a BWS access token (expected 0.<uuid>.<secret>:<base64>)"
 (umask 077 && printf '%s' "$token" > "$token_file")
 unset token
-info "staged: $(stat -c '%a %s bytes' "$token_file"), copied to the target as root"
+info "staged locally: $(stat -c '%a %s bytes' "$token_file"); the install copies it to the target, root-owned"
 
 # ── 4. Install ───────────────────────────────────────────────────────────────
 
@@ -296,7 +296,8 @@ passphrase() {
 
 if $dry_run; then
   say "dry run: would now run (from $repo)"
-  printf '    %q' "$nixos_anywhere" "${args[@]}"
+  printf '    %q' "$nixos_anywhere"
+  printf ' %q' "${args[@]}"
   [[ -z "$luks_var" ]] || printf ' --disk-encryption-keys /tmp/secret.key <(secretspec run … -S install-%s … printf %%s "$%s")' "$host" "$luks_var"
   echo
   [[ -z "$luks_var" ]] || info "then: systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=0 --unlock-key-file=/tmp/secret.key $luks_device; reboot"
