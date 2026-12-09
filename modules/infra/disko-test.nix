@@ -31,14 +31,17 @@ in
   # driver can exit. Drop it once disko registers the machine properly.
   config.disko.tests.extraChecks = lib.mkIf (config.disko.devices.disk != { }) (
     lib.mkAfter (
-      lib.concatMapStrings (fs: ''
-        machine.succeed('test "$(readlink -f ${fs.device})" = "$(findmnt -no SOURCE --mountpoint ${fs.mountPoint})"')
+      # try/finally so a failing check still releases the VM and fails fast.
+      "try:\n"
+      + lib.concatMapStrings (fs: ''
+        ${"    "}machine.succeed('test "$(readlink -f ${fs.device})" = "$(findmnt -no SOURCE --mountpoint ${fs.mountPoint})"')
       '') mounts
       + lib.concatMapStrings (s: ''
-        machine.succeed('swapon --show=NAME --noheadings | grep -qx "$(readlink -f ${s.device})"')
+        ${"    "}machine.succeed('swapon --show=NAME --noheadings | grep -qx "$(readlink -f ${s.device})"')
       '') swaps
       + ''
-        machine.crash()
+        finally:
+            machine.crash()
       ''
     )
   );
