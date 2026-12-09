@@ -159,6 +159,19 @@
       inputs.flake-parts.follows = "flake-parts";
     };
 
+    # disko — declarative disk layouts (docs/adr/0008). A host's
+    # hosts/<host>/disko.nix describes its disks as they are; the module only
+    # generates fileSystems / swapDevices / boot.initrd.luks.devices from it.
+    # It formats nothing unless the disko CLI or nixos-anywhere is run against
+    # the host. A flake input because nixpkgs ships the CLI but not the module.
+    # Pinned to a release tag like quadlet-nix: a tool that can format disks
+    # changes only by a deliberate bump (edit the tag, then
+    # `nix flake update disko`).
+    disko = {
+      url = "github:nix-community/disko/v1.13.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Zed Delta — official Linux binary distribution packaged for Nix
     # (x86_64-linux and aarch64-linux only; macOS installs Delta outside Nix).
     # Shares our nixpkgs so Delta's runtime RPATH / LD_LIBRARY_PATH matches the

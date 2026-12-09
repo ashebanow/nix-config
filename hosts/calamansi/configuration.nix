@@ -10,7 +10,7 @@
 # while the physical bring-up (BOX-324) happens in parallel.
 { config, lib, ... }:
 let
-  # Working storage on the second NVMe; see the fileSystems entry below.
+  # Working storage on the second NVMe; mounted by disko.nix.
   mediaDir = "/srv/media";
 in
 {
@@ -139,7 +139,7 @@ in
   # not evaluate at all.
   #
   # systemd-boot, not GRUB: calamansi is EFI and installs its ESP at /boot
-  # (hardware-configuration.nix, vfat on 1618-901C). Unlike lumquat there is
+  # (disko.nix, the system disk's `esp` partition). Unlike lumquat there is
   # no LUKS on this host, so no initrd/TPM2 pieces belong here.
   boot.loader = {
     systemd-boot.enable = true;
@@ -148,24 +148,10 @@ in
   };
 
   # Second NVMe (HP FX900 Pro 512GB): working storage for audio/video
-  # processing — format conversion, thumbnailing and similar jobs that read,
-  # write and throw away large files. GPT, one ext4 partition labelled `media`.
+  # processing. The disk and its mount (options included) are declared in
+  # disko.nix (docs/adr/0008); only what the operator account does with the
+  # mount lives here.
   #
-  # Here rather than in hardware-configuration.nix, which nixos-generate-config
-  # owns. Scratch, not a system disk: `nofail` with a short device timeout so a
-  # dead drive costs this mount and not the boot. `noatime` because transcoding
-  # reads every file it touches. TRIM comes from the weekly fstrim timer
-  # (NixOS default), not the `discard` mount option.
-  fileSystems.${mediaDir} = {
-    device = "/dev/disk/by-uuid/9e50eff7-1600-4e38-871b-bef9e6302292";
-    fsType = "ext4";
-    options = [
-      "nofail"
-      "noatime"
-      "x-systemd.device-timeout=10s"
-    ];
-  };
-
   # The root of a fresh ext4 belongs to root; the container operator does the
   # processing, so hand it over.
   systemd.tmpfiles.rules = [ "d ${mediaDir} 0755 ${config.my.baseUsername} users -" ];
