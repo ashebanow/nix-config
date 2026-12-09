@@ -162,6 +162,7 @@ let
           # Inert until a host sets `disko.devices` (its disko.nix, below).
           disko.nixosModules.disko
           ./disko-device-check.nix
+          ./disko-test.nix
           (hostDir + "/configuration.nix")
           (hostDir + "/hardware-configuration.nix")
           { nixpkgs.overlays = overlays; }
@@ -200,6 +201,15 @@ let
       home = homeConfig // {
         type = system;
       };
+      # The layout's install test (docs/adr/0008, BOX-405), built from this
+      # host's own configuration with the layout scaled to disko's 4 GiB test
+      # disks (modules/infra/disko-test.nix). null without a layout.
+      diskoCheck =
+        if hostHasDisko then
+          (nixosConfig.extendModules { modules = [ { my.diskoInstallTest = true; } ]; })
+          .config.system.build.installTest
+        else
+          null;
     };
 
   lumquat = mkNixosHost {
@@ -244,6 +254,18 @@ let
   };
 in
 {
+  # checks.x86_64-linux.disko-<host>, one per host with a disko layout. Each
+  # boots VMs: build on calamansi, never on the Mac.
+  perSystem =
+    { system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") (
+        lib.mapAttrs' (name: host: lib.nameValuePair "disko-${name}" host.diskoCheck) (
+          lib.filterAttrs (_: host: host.diskoCheck != null) { inherit calamansi lumquat yuzu; }
+        )
+      );
+    };
+
   flake = {
     nixosConfigurations = {
       calamansi = calamansi.nixos;
