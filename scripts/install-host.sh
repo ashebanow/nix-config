@@ -184,14 +184,23 @@ elif ssh -n -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o Control
   "podman@$host" "$add_key" 2>/dev/null; then
   info "added over Tailscale SSH (podman@$host)"
 else
+  # The append lives only inside the quoted remote command, so running part
+  # of this line by mistake cannot add the key to the Mac's own
+  # authorized_keys (which the first dry run did).
+  remote_add="umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys"
   info "Tailscale SSH from $(hostname) to $host is not allowed, but yours is."
-  info "Open a NEW terminal on your Mac (not this $(hostname) session) and run the"
-  info "command below. It only adds the PUBLIC half of a throwaway key, so it is"
-  info "safe to paste. Leave this session waiting."
+  info "Open a NEW terminal on your Mac (not this $(hostname) session) and paste"
+  info "the whole line below, from 'echo' to the end. It only adds the PUBLIC"
+  info "half of a throwaway key to $host. Leave this session waiting."
   echo
-  echo "    ssh podman@$host \"$add_key\""
+  echo "echo '$pub' | ssh podman@$host '$remote_add'"
   echo
-  read -rp "    back here: press Enter once it has run on your Mac: " _
+  key_on_target=true
+  while :; do
+    read -rp "    back here: press Enter once it has run on your Mac (Ctrl-C to stop): " _
+    lan true 2>/dev/null && break
+    info "the key does not work yet: was the whole line run, on the Mac?"
+  done
 fi
 key_on_target=true
 lan true || die "the throwaway key does not work over the LAN at $target_user@$address"

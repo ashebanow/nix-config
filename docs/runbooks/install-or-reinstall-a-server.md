@@ -85,10 +85,11 @@ staging directory on the installing server; nothing to paste.
 
 1. **A throwaway ssh key**, authorised on the target. On a reinstall it is
    added over Tailscale SSH when the installing server is allowed in
-   (calamansi → lumquat is); otherwise the script prints a one-line `ssh`
-   command for you to run from your workstation (lumquat → calamansi is not
-   allowed). It is the public half: nothing secret. nixos-anywhere uses it, and
-   its kexec installer inherits it.
+   (calamansi → lumquat is). Otherwise (lumquat → calamansi is not allowed)
+   the script prints one line, `echo '<key>' | ssh podman@<host> '…'`: paste
+   **all of it** into a new terminal **on your Mac**, which is allowed in, then
+   press Enter in the install session. It is the public half: nothing secret.
+   nixos-anywhere uses it, and its kexec installer inherits it.
 2. **Pre-flight.** It refuses to continue unless:
    - the target is the host it claims to be (and, on a reinstall, podman has
      passwordless sudo and a BWS token to carry over);
