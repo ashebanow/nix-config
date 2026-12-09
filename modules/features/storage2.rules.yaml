@@ -55,10 +55,12 @@ groups:
       #
       # The ten minutes are in the range selector, so there is no `for:` on top
       # of them (the same reading `HostDown` uses: `for: 1m` would make it
-      # eleven). `min_over_time` rather than `== 0` alone so a single failed
-      # scrape in an otherwise healthy ten minutes does not fire it.
+      # eleven). `max_over_time(...) == 0` means every poll in the ten minutes
+      # failed, so a single failed poll in an otherwise healthy window does not
+      # fire it. (`min_over_time` did the opposite: one failed poll fired it,
+      # BOX-419; storage2.rules.test.yaml pins both cases.)
       - alert: Storage2Unreachable
-        expr: min_over_time(up{job="storage2"}[10m]) == 0
+        expr: max_over_time(up{job="storage2"}[10m]) == 0
         labels:
           severity: warning
         annotations:

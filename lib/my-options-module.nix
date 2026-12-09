@@ -780,6 +780,19 @@
                       names.
                     '';
                   };
+                  tests = lib.mkOption {
+                    type = lib.types.listOf lib.types.path;
+                    default = [ ];
+                    example = lib.literalExpression "[ ./bifrost.rules.test.yaml ]";
+                    description = ''
+                      `vmalert-tool unittest` files for this ruleset's rules,
+                      replayed when the observability host builds: a rule that
+                      fires (or stays quiet) on the wrong input fails the build,
+                      like a malformed one. Each test names its rules as
+                      `rule_files: [ "rules/*.yaml" ]`; the check links this
+                      ruleset's `files` there. `metrics` rulesets only.
+                    '';
+                  };
                   type = lib.mkOption {
                     type = lib.types.enum [
                       "metrics"
