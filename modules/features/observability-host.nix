@@ -326,14 +326,14 @@
                 rulesetName: ruleset:
                 lib.concatStrings (
                   lib.imap0 (index: test: ''
-                    work=$TMPDIR/unittest/${rulesetName}.${toString index}
+                    work="$TMPDIR/unittest/${rulesetName}.${toString index}"
                     mkdir -p "$work/rules"
                     ${lib.concatStrings (
                       lib.imap0 (i: file: ''
-                        ln -s ${file} "$work/rules/${toString i}.yaml"
+                        ln -s "${file}" "$work/rules/${toString i}.yaml"
                       '') ruleset.files
                     )}
-                    cp ${test} "$work/test.yaml"
+                    cp "${test}" "$work/test.yaml"
                     (cd "$work" && vmalert-tool unittest --files=test.yaml)
                   '') (ruleset.tests or [ ])
                 )

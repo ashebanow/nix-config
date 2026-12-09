@@ -178,8 +178,7 @@ groups:
       # An earlier version of this file had `LlamaCppDown` as
       # `min_over_time(up{job=~"llama-.*"}[10m]) == 0`, described as the
       # "narrower, more useful" case. It is neither: the generic `SourceDown`
-      # selects `up{job!="node"}` over the same ten minutes (now as
-      # `max_over_time`, BOX-419), and `job=~"llama-.*"` is a
+      # watches `up{job!="node"}` over the same ten minutes, and `job=~"llama-.*"` is a
       # strict subset of `job!="node"`. Same series, same ten minutes, same
       # warning severity — so it fired a second Pushover notification for one
       # event and made the alert list look richer than it was.
