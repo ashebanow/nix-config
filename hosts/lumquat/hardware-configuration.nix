@@ -64,22 +64,19 @@
   # The systemd initrd is now unconditional, and setting the option is a hard
   # assertion failure.
 
-  # LUKS-encrypted root with TPM2 auto-unlock via systemd-cryptenroll.
-  # Original passphrase keyslot preserved as fallback.
+  # LUKS-encrypted root with TPM2 auto-unlock via systemd-cryptenroll; the
+  # device, its `luks-root` mapper and the tpm2-device crypttab option are
+  # declared in disko.nix. Original passphrase keyslot preserved as fallback.
   # See: docs/luks-unlock-strategy.md
-  boot.initrd.luks.devices = {
-    luks-root = {
-      device = "/dev/disk/by-uuid/2363ecb6-9c4e-4c6a-a948-1e5e24089470";
-      crypttabExtraOpts = [ "tpm2-device=auto" ];
-    };
-  };
 
   # Activation-time check: warn if TPM2 enrollment is missing.
   # Enrollment is a one-time per-machine step that cannot be fully declarative
   # (see NixOS wiki: "This cannot be performed in a fully declarative way").
+  # The device comes from the LUKS entry disko.nix generates, so the check
+  # follows the layout rather than a UUID copied here.
   system.activationScripts.checkLuksTpm2 =
     let
-      luksDevice = "/dev/disk/by-uuid/2363ecb6-9c4e-4c6a-a948-1e5e24089470";
+      luksDevice = config.boot.initrd.luks.devices.luks-root.device;
     in
     ''
       if [ -e ${luksDevice} ] && ! ${pkgs.cryptsetup}/bin/cryptsetup luksDump ${luksDevice} 2>/dev/null | grep -q 'systemd-tpm2'; then
@@ -91,20 +88,6 @@
         echo >&2
       fi
     '';
-
-  # Filesystems
-  fileSystems = {
-    "/" = {
-      device = "/dev/mapper/luks-root";
-      fsType = "ext4";
-    };
-    "/boot" = {
-      device = "/dev/disk/by-uuid/8A6E-4E07";
-      fsType = "vfat";
-    };
-  };
-
-  swapDevices = [ ];
 
   nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
   hardware.cpu.amd.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;
