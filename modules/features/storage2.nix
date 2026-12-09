@@ -634,6 +634,7 @@
         # host at build time, so a change here means redeploying calamansi.
         my.observability.rules.storage2 = {
           files = [ ./storage2.rules.yaml ];
+          tests = [ ./storage2.rules.test.yaml ];
           type = "metrics";
         };
 

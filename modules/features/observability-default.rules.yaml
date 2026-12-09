@@ -40,8 +40,14 @@ groups:
       # "Unreachable for 5 minutes" is expressed by the range selector rather
       # than `for:`, so the alert needs no extra hold-down on top of the five
       # minutes already waited: 1m of `for` would make it six.
+      #
+      # `max_over_time(...) == 0`: *every* scrape in the window failed. Not
+      # `min_over_time`, which is 0 as soon as *any* scrape failed, so one
+      # missed scrape (a reboot, a slow reply) fired this at once and held it
+      # for the whole window (BOX-419). observability-default.rules.test.yaml
+      # pins both cases.
       - alert: HostDown
-        expr: min_over_time(up{job="node"}[5m]) == 0
+        expr: max_over_time(up{job="node"}[5m]) == 0
         labels:
           severity: critical
         annotations:
@@ -154,9 +160,13 @@ groups:
       # the `job="node"` rule above; this is everything a feature declared
       # through `my.observability.scrapeTargets`, which is the honest split
       # between "the machine is gone" and "the service on it is gone".
+      #
+      # Every scrape in the ten minutes failed, as for `HostDown`; the window
+      # is the wait, so there is no `for:` on top. The earlier `min_over_time`
+      # with `for: 5m` fired five minutes after a *single* failed scrape — a
+      # model server restarting, or lumquat's planned reboot (BOX-419).
       - alert: SourceDown
-        expr: min_over_time(up{job!="node"}[10m]) == 0
-        for: 5m
+        expr: max_over_time(up{job!="node"}[10m]) == 0
         labels:
           severity: warning
         annotations:

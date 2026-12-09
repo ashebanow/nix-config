@@ -242,6 +242,7 @@
               name = "observability-watchdog.rules.yaml";
             })
           ];
+          tests = [ ./observability-default.rules.test.yaml ];
           type = "metrics";
         };
       };
@@ -301,8 +302,15 @@
       # `-rule.defaultRuleType=vlogs` so the LogsQL is parsed as LogsQL; that is
       # what rejects a vlogs `expr` without a `| stats` pipe, or a `type:` placed
       # on a rule instead of its group.
+      #
+      # Then each ruleset's `tests` (BOX-419) are replayed with
+      # `vmalert-tool unittest`, which evaluates the rules over the test's input
+      # series in an in-process store: a rule that fires, or stays quiet, on the
+      # wrong input fails the build too. Each test runs in its own directory
+      # with only its ruleset's files linked under `rules/`. Alerts keep their
+      # `alertgroup` label, as vmalert adds it in production.
       mkRuleCheck =
-        name: dir: extraArgs:
+        name: dir: rulesets: extraArgs:
         pkgs.runCommand name
           {
             nativeBuildInputs = [ vmalertPackage ];
@@ -313,6 +321,24 @@
               -rule="${dir}/*.yaml" \
               -notifier.url=http://127.0.0.1:${toString config.my.observabilityAlertmanagerPort} \
               ${lib.escapeShellArgs extraArgs}
+            ${lib.concatStrings (
+              lib.mapAttrsToList (
+                rulesetName: ruleset:
+                lib.concatStrings (
+                  lib.imap0 (index: test: ''
+                    work="$TMPDIR/unittest/${rulesetName}.${toString index}"
+                    mkdir -p "$work/rules"
+                    ${lib.concatStrings (
+                      lib.imap0 (i: file: ''
+                        ln -s "${file}" "$work/rules/${toString i}.yaml"
+                      '') ruleset.files
+                    )}
+                    cp "${test}" "$work/test.yaml"
+                    (cd "$work" && vmalert-tool unittest --files=test.yaml)
+                  '') (ruleset.tests or [ ])
+                )
+              ) rulesets
+            )}
             mkdir -p $out
             for f in ${dir}/*.yaml; do
               ln -s "$f" "$out/$(basename "$f")"
@@ -343,8 +369,9 @@
         "-rule.defaultRuleType=vlogs"
       ];
 
-      ruleCheck = mkRuleCheck "vmalert-rules-metrics" ruleDir metricsDatasourceArgs;
-      logRuleCheck = mkRuleCheck "vmalert-rules-logs" logRuleDir logsDatasourceArgs;
+      ruleCheck = mkRuleCheck "vmalert-rules-metrics" ruleDir metricRules metricsDatasourceArgs;
+      # No tests: vmalert-tool evaluates MetricsQL only (asserted below).
+      logRuleCheck = mkRuleCheck "vmalert-rules-logs" logRuleDir { } logsDatasourceArgs;
 
       # The logs instance's loopback port. Not an option: only this module and
       # its own scrape job name it.
@@ -472,6 +499,10 @@
               in
               lib.length keys == lib.length (lib.unique keys);
             message = "Two observability agent hosts declare a my.observability.dashboards entry with the same name. Dashboard names must be unique across hosts — prefix each with its owning feature.";
+          }
+          {
+            assertion = lib.all (ruleset: (ruleset.tests or [ ]) == [ ]) (builtins.attrValues logRules);
+            message = "A `logs` my.observability.rules entry declares `tests`. vmalert-tool replays MetricsQL only, so they would never run; drop them or test the rule another way.";
           }
           {
             assertion = config.my.access;

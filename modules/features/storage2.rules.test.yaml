@@ -1,0 +1,47 @@
+# `vmalert-tool unittest` cases for storage2.rules.yaml, replayed at build time
+# by the observability host's rule check (BOX-419). `rules/` is the ruleset's
+# files, linked in by the check; series are sampled every minute.
+rule_files:
+  - rules/*.yaml
+evaluation_interval: 1m
+
+tests:
+  - name: Storage2Unreachable ignores a single failed poll
+    interval: 1m
+    input_series:
+      - series: 'up{job="storage2",instance="storage2"}'
+        values: "1x10 0 1x30"
+      - series: 'snmp_scrape_walk_duration_seconds{job="storage2",instance="storage2"}'
+        values: "0.5x41"
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: storage2-availability
+        alertname: Storage2Unreachable
+        exp_alerts: []
+      - eval_time: 18m
+        groupname: storage2-availability
+        alertname: Storage2Unreachable
+        exp_alerts: []
+
+  - name: Storage2Unreachable fires once storage2 is silent for ten minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="storage2",instance="storage2"}'
+        values: "1x5 0x30"
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: storage2-availability
+        alertname: Storage2Unreachable
+        exp_alerts: []
+      - eval_time: 17m
+        groupname: storage2-availability
+        alertname: Storage2Unreachable
+        exp_alerts:
+          - exp_labels:
+              alertgroup: storage2-availability
+              job: storage2
+              instance: storage2
+              severity: warning
+            exp_annotations:
+              summary: storage2 (UNAS Pro) has not answered SNMP for 10 minutes
+              description: The SNMP poll of storage2 has failed for at least 10 minutes. The device is off, its SNMP agent is disabled, or the exporter on calamansi is not running.

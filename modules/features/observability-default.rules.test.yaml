@@ -1,0 +1,91 @@
+# `vmalert-tool unittest` cases for observability-default.rules.yaml, replayed
+# at build time by the observability host's rule check (BOX-419). `rules/` is
+# the ruleset's files, linked in by the check; series are sampled every minute.
+#
+# The cases pin what "unreachable for N minutes" means: a target down for the
+# whole window fires, and one failed scrape in an otherwise healthy window does
+# not (a planned reboot or model restart costs a scrape or two).
+rule_files:
+  - rules/*.yaml
+evaluation_interval: 1m
+
+tests:
+  - name: SourceDown ignores a single failed scrape
+    interval: 1m
+    input_series:
+      - series: 'up{job="llama-qwen-35b-a3b",instance="127.0.0.1:8081"}'
+        values: "1x10 0 1x30"
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: generic-sources
+        alertname: SourceDown
+        exp_alerts: []
+      - eval_time: 17m
+        groupname: generic-sources
+        alertname: SourceDown
+        exp_alerts: []
+      - eval_time: 21m
+        groupname: generic-sources
+        alertname: SourceDown
+        exp_alerts: []
+
+  - name: SourceDown fires once a target is down for ten minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="llama-qwen-35b-a3b",instance="127.0.0.1:8081"}'
+        values: "1x5 0x30"
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: generic-sources
+        alertname: SourceDown
+        exp_alerts: []
+      - eval_time: 17m
+        groupname: generic-sources
+        alertname: SourceDown
+        exp_alerts:
+          - exp_labels:
+              alertgroup: generic-sources
+              job: llama-qwen-35b-a3b
+              instance: 127.0.0.1:8081
+              severity: warning
+            exp_annotations:
+              summary: llama-qwen-35b-a3b on 127.0.0.1:8081 is down
+              description: The llama-qwen-35b-a3b scrape target has been unreachable for 10 minutes. The service it watches is stopped, crashed, or moved.
+
+  - name: HostDown ignores a single failed scrape
+    interval: 1m
+    input_series:
+      - series: 'up{job="node",instance="lumquat"}'
+        values: "1x10 0 1x30"
+    alert_rule_test:
+      - eval_time: 11m
+        groupname: generic-availability
+        alertname: HostDown
+        exp_alerts: []
+      - eval_time: 14m
+        groupname: generic-availability
+        alertname: HostDown
+        exp_alerts: []
+
+  - name: HostDown fires once a host is down for five minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="node",instance="lumquat"}'
+        values: "1x5 0x30"
+    alert_rule_test:
+      - eval_time: 8m
+        groupname: generic-availability
+        alertname: HostDown
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: generic-availability
+        alertname: HostDown
+        exp_alerts:
+          - exp_labels:
+              alertgroup: generic-availability
+              job: node
+              instance: lumquat
+              severity: critical
+            exp_annotations:
+              summary: lumquat is not reporting metrics
+              description: node_exporter has been unreachable for at least 5 minutes. The machine is off, or its observability agent is not shipping.
