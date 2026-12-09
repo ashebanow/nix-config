@@ -149,8 +149,8 @@ These are not hypothetical; each cost at least one debugging round.
    starting with `umask`, or containing `&& exec`, fails in confusing ways
    (`203/EXEC`, or exit 0 then a restart loop). Use `writeShellScript`.
 8. **The Macs' `just` is fine but the box's is not** — a bare NixOS install has no
-   `just`, no `~/.justfile`, no checkout. Use `scripts/provision-host.sh`, which
-   needs only stock NixOS.
+   `just`, no `~/.justfile`, no checkout. Installs now go through
+   nixos-anywhere: docs/runbooks/install-or-reinstall-a-server.md.
 
 ## Repo conventions worth knowing
 

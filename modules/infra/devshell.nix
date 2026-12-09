@@ -103,6 +103,9 @@
         packages = with devPkgs; [
           github-cli
           jq
+          # The servers have no `just` of their own; recipes such as
+          # install-host run there as `nix develop -c just …`.
+          just
           # Pinned-ahead-of-nixpkgs dev tools. The hosts install these too
           # (feature modules); they stay in the shell so a shell session works
           # on a host where the relevant feature flag is off.

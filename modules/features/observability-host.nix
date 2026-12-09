@@ -459,7 +459,7 @@
         #
         # Deliberately scoped to the secretspec consumers: `vmalert` also uses
         # DynamicUser and works, because it never resolves a user through NSS.
-        # Nothing here weakens that unit. See docs/runbooks/provision-new-host.md.
+        # Nothing here weakens that unit.
         users.users.snmp-exporter = {
           isSystemUser = true;
           group = "snmp-exporter";
