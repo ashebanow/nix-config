@@ -9,13 +9,10 @@
 # swapped across a reboot on 2026-12-07), so a format can only ever hit the
 # drive it names.
 #
-# STEP A (BOX-413): every partition's `device` is overridden to today's
-# by-uuid path, so the mounts are byte-identical to the hand-written ones they
-# replace. The overrides reach the filesystem/swap content through disko's
-# parent `device` default. Step B (BOX-414) renames the GPT partitions live to
-# disko's `disk-<disk>-<part>` names and deletes every `byUuid` override;
-# until then the layout cannot reinstall the host (a fresh format makes new
-# UUIDs).
+# Mounts go by disko's GPT partition names (`/dev/disk/by-partlabel/disk-<disk>-<part>`),
+# which the live partitions were renamed to in BOX-414; step A (BOX-413) had
+# adopted them by UUID first. Only partition names survive a reformat, so this
+# is what lets nixos-anywhere reinstall the host from this file.
 #
 # Geometry (512-byte sectors, read 2026-12-08):
 #   system  p1 ESP  start 4096     2097152 sectors (1 GiB)
@@ -27,10 +24,12 @@
 # (sgdisk's default alignment), and root's end is aligned down to 1 MiB, so
 # root shifts and swap (the remainder) comes out within a couple of MiB of
 # today's 9227472 KiB. Nothing reads these sizes outside a format.
+{ config, ... }:
 let
-  byUuid = uuid: "/dev/disk/by-uuid/${uuid}";
   # Today's swap partition size; root ends this far before the disk's end.
-  swapSize = "9227472K";
+  # The disko-calamansi flake check formats 4 GiB virtual disks, so it gets a
+  # swap small enough to leave root some room (modules/infra/disko-test.nix).
+  swapSize = if config.my.diskoInstallTest then "512M" else "9227472K";
 in
 {
   disko.devices.disk = {
@@ -44,7 +43,6 @@ in
             priority = 1;
             type = "EF00";
             size = "1G";
-            device = byUuid "1618-901C";
             content = {
               type = "filesystem";
               format = "vfat";
@@ -60,7 +58,6 @@ in
             type = "8300";
             # Everything but the swap partition at the end of the disk.
             end = "-${swapSize}";
-            device = byUuid "0855a02b-787f-44bb-8864-a79e45945daa";
             content = {
               type = "filesystem";
               format = "ext4";
@@ -76,7 +73,6 @@ in
           swap = {
             # 100% → created last (priority 9001), so it is p3.
             size = "100%";
-            device = byUuid "5f373b17-1e51-4853-98df-b93c79c07212";
             content.type = "swap";
           };
         };
@@ -98,7 +94,6 @@ in
         partitions.data = {
           type = "8300";
           size = "100%";
-          device = byUuid "9e50eff7-1600-4e38-871b-bef9e6302292";
           content = {
             type = "filesystem";
             format = "ext4";
