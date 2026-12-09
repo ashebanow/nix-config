@@ -46,7 +46,7 @@ so lumquat's TPM2 unlock is only proven on hardware.
 **Each host switches in two steps (BOX-403).** Step A adopts the disks with `device` overrides that
 point at today's `by-uuid` paths, so the generated fstab, initrd fstab and crypttab are byte-identical
 to the hand-written ones, with one accepted exception: disko's default `defaults` mount option is
-added to calamansi's `/`, beside the `x-initrd.mount` NixOS gives it (a no-op; `[ ]` fails
+added to each host's `/`, beside the `x-initrd.mount` NixOS gives it (a no-op; `[ ]` fails
 `fileSystems`' non-empty type). Step B renames the GPT partitions live (`sgdisk -c`, metadata only), then
 drops the overrides. Step B is not optional: a layout that pins today's UUIDs cannot reinstall a
 host, because a fresh format makes new UUIDs. A GPT rename changes no UUID, so every older generation

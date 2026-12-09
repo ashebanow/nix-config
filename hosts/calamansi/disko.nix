@@ -1,8 +1,9 @@
 # calamansi disk layout — see docs/adr/0008.
 #
 # Describes both NVMe drives exactly as they are; the NixOS module only
-# generates fileSystems and swapDevices from it. Nothing here is formatted
-# unless the disko CLI or nixos-anywhere is run against this host.
+# generates fileSystems and swapDevices from it. No real disk is formatted
+# unless the disko CLI or nixos-anywhere is run against this host; the
+# disko-calamansi flake check formats only virtual disks in a VM.
 #
 # Each disk's `device` is its by-id path (model + serial), used only when
 # formatting: NVMe numbering is not stable on this machine (nvme0n1/nvme1n1
