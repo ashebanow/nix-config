@@ -11,8 +11,38 @@
 # Imported for every NixOS host by modules/infra/nixos-builder.nix, which sets
 # the flag only on the configuration it builds the check from. A layout must
 # not change anything but sizes under it.
-{ lib, ... }:
+{ config, lib, ... }:
+let
+  byPartlabel = device: lib.hasPrefix "/dev/disk/by-partlabel/" device;
+  mounts = lib.filter (fs: byPartlabel fs.device) (lib.attrValues config.fileSystems);
+  swaps = lib.filter (s: byPartlabel s.device) config.swapDevices;
+in
 {
+  # Checks appended to the install test, which on its own only waits for
+  # local-fs.target — reached even when a `nofail` mount (calamansi's
+  # /srv/media) failed. In the booted VM, each partlabel mount and swap must
+  # sit on the very node its by-partlabel link resolves to.
+  #
+  # The final machine.crash() works around disko v1.13.0 against this
+  # nixpkgs' test driver: disko registers the rebooted VM with
+  # `driver.machines.append(...)`, but `driver.machines` is now a property
+  # returning a fresh list, so the driver never releases that VM and the build
+  # hangs until its one-hour global timeout. crash() makes qemu quit, so the
+  # driver can exit. Drop it once disko registers the machine properly.
+  config.disko.tests.extraChecks = lib.mkIf (config.disko.devices.disk != { }) (
+    lib.mkAfter (
+      lib.concatMapStrings (fs: ''
+        machine.succeed('test "$(readlink -f ${fs.device})" = "$(findmnt -no SOURCE --mountpoint ${fs.mountPoint})"')
+      '') mounts
+      + lib.concatMapStrings (s: ''
+        machine.succeed('swapon --show=NAME --noheadings | grep -qx "$(readlink -f ${s.device})"')
+      '') swaps
+      + ''
+        machine.crash()
+      ''
+    )
+  );
+
   options.my.diskoInstallTest = lib.mkOption {
     type = lib.types.bool;
     default = false;
