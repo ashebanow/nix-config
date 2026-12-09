@@ -454,7 +454,7 @@ bws-bump version:
 
 # Deploy the chezmoi dotfiles on this machine, whichever way it applies them:
 #
-#   - Home Manager applies them (chezmoiActivation, today lumquat): pull the
+#   - Home Manager applies them (hosts with chezmoiActivation): pull the
 #     dotfiles repo, then restart home-manager-<user>.service. `nh os switch`
 #     alone does neither: it never pulls, and it restarts the unit only when
 #     the Home Manager generation changes (modules/infra/hm-infra.nix). The
@@ -462,7 +462,7 @@ bws-bump version:
 #     overwrites hand edits.
 #   - Applied by hand (the Macs and NixOS desktops, token from the login
 #     keyring): `chezmoi update`, which pulls and applies.
-#   - No chezmoi source (calamansi, by design): refuse.
+#   - No chezmoi source: refuse.
 
 # Pull the dotfiles and apply them on this machine
 [group('dotfiles')]

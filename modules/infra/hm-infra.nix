@@ -3,12 +3,12 @@
 # Also installs chezmoi and applies it on every HM activation. That is not
 # every `nh os switch`: home-manager-<user>.service runs at boot and is
 # restarted by a switch only when the Home Manager generation changes, and
-# nothing here pulls the dotfiles repo. `just dotfiles` does both. Lumquat is a
-# chezmoi-managed headless host: `programs.chezmoi` does not exist upstream,
-# so the wiring is home.packages + a home.activation entry. The init is
-# guarded by the presence of the chezmoi source repo so it is idempotent,
-# and `--force` makes `apply` non-interactive (suppresses the changed-file
-# TTY prompt).
+# nothing here pulls the dotfiles repo. `just dotfiles` does both. Lumquat and
+# calamansi are chezmoi-managed headless hosts: `programs.chezmoi` does not
+# exist upstream, so the wiring is home.packages + a home.activation entry. The
+# init is guarded by the presence of the chezmoi source repo so it is
+# idempotent, and `--force` makes `apply` non-interactive (suppresses the
+# changed-file TTY prompt).
 #
 # The BWS access token is delivered to `home-manager-podman.service` as a
 # systemd credential by the NixOS layer (the `LoadCredential=access_token:`
@@ -20,7 +20,7 @@
 # ${CREDENTIALS_DIRECTORY} instead depends on neither `sudo` nor `PATH`.
 #
 # Apply safety is handled chezmoi-side: the headless .chezmoiignore excludes
-# the personal-secret templates that must not exist on lumquat (hermes, git
+# the personal-secret templates that must not exist on the servers (hermes, git
 # signingkey). The gh token template is deliberately *not* excluded -- `gh`
 # is the remaining BWS_ACCESS_TOKEN consumer -- so the token must genuinely
 # reach apply, and a failure to obtain it must be visible (BOX-174).
