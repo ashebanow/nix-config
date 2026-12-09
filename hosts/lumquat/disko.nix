@@ -1,8 +1,10 @@
 # lumquat disk layout — see docs/adr/0008.
 #
 # Describes the system disk exactly as it is; the NixOS module only generates
-# fileSystems and boot.initrd.luks.devices from it. Nothing here is formatted
-# unless the disko CLI or nixos-anywhere is run against this host.
+# fileSystems and boot.initrd.luks.devices from it. No real disk is formatted
+# unless the disko CLI or nixos-anywhere is run against this host; the
+# disko-lumquat flake check formats only virtual disks in a VM (and cannot
+# pass until step B drops the by-uuid overrides below).
 #
 # Only the Samsung 9100 Pro. The second NVMe (Lexar NQ790, serial
 # QHM541R002778P220Q) holds Windows and must NEVER appear in this file: a
