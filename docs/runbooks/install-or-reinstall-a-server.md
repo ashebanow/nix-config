@@ -26,7 +26,12 @@ format its root.
 
 From **calamansi** for lumquat, from **lumquat** for calamansi — never the
 machine being installed (kexec would end the run half-way), and never the Mac:
-the token and the passphrase stay on the servers. The script refuses all three.
+the token and the passphrase stay on the servers. The script refuses both.
+For a LUKS host it also reads the installing server's own BWS token (to reach
+the passphrase), so podman needs passwordless sudo there too.
+
+Run it inside `tmux`: a real install takes a while, and a dropped ssh session
+stops it (the script cleans up, but the target may be half-installed).
 
 It runs from a **clean checkout**: what it installs is exactly `HEAD`, and its
 pre-flight builds that commit's `disko-<host>` check. Install from `main`.
@@ -35,6 +40,7 @@ Neither server has `just` on its PATH; the devshell does:
 
 ```sh
 ssh podman@calamansi
+tmux new -s install
 hostname
 cd ~/nix-config
 git switch main
@@ -102,8 +108,9 @@ staging directory on the installing server; nothing to paste.
    - you type `destroy` under the host's destroy list, and then its name.
 3. **Secrets.** The token is staged for `--extra-files` with no trailing newline
    and lands at `/var/lib/secrets/bws-access-token`, root-owned. The LUKS
-   passphrase goes to `--disk-encryption-keys` through process substitution,
-   so it is never written to a file on the installing server.
+   passphrase is resolved into memory (the run stops if it comes back empty)
+   and goes to `--disk-encryption-keys` through process substitution, so it is
+   never written to a file on the installing server.
 4. **Tailnet nodes.** It stops and asks you to remove `<host>` and
    `<host>-rex` in the [Tailscale admin console](https://login.tailscale.com/admin/machines),
    so the reinstalled host enrols under its own name. Its node key must still
@@ -115,12 +122,15 @@ staging directory on the installing server; nothing to paste.
    script enrols TPM2 from the installer
    (`systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=0
    --unlock-key-file=/tmp/secret.key /dev/disk/by-partlabel/disk-system-crypt`)
-   and reboots.
+   and reboots. (nixos-anywhere copies podman's `authorized_keys` to root's
+   before kexec, so the throwaway key reaches the installer as root.)
 6. **Post-install.** The ssh host key is unchanged; the host is online on the
-   tailnet under its own name; `systemctl --failed` is empty; on LUKS hosts
-   `luksDump` shows the passphrase keyslot and the `systemd-tpm2` token. When
-   the installing server cannot ssh in over the tailnet, it prints the command
-   to run from your workstation instead. Check your own key separately:
+   tailnet under its own name (`<host>`, not `<host>-1`); `systemctl --failed`
+   is empty; on LUKS hosts `luksDump` shows the passphrase keyslot and the
+   `systemd-tpm2` token. Each failure is reported as a PROBLEM and the run
+   exits non-zero. When the installing server cannot ssh in over the tailnet
+   (lumquat → calamansi), it prints the checks to run from your workstation
+   instead. Check your own key separately:
    `ssh -o PreferredAuthentications=publickey podman@<host> true`.
 
 **Unverified on this hardware**, until the first real reinstall: TPM2
