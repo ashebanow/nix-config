@@ -59,6 +59,7 @@ Tailscale auth key is issued per node, so the host scope is per node
 |-------|---------|----------|
 | `host-lumquat` | `LUMQUAT_TAILSCALE_AUTH_KEY`, `FLAKEHUB_TOKEN`, `CACHIX_AUTH_TOKEN` | `host-secrets-populate.service` (root) — root-only files |
 | `host-yuzu` | `YUZU_TAILSCALE_AUTH_KEY`, `FLAKEHUB_TOKEN`, `CACHIX_AUTH_TOKEN` | `host-secrets-populate.service` (root) — root-only files |
+| `install-lumquat` | `LUMQUAT_LUKS_PASSPHRASE` | the operator, via `scripts/install-host.sh` (nixos-anywhere `--disk-encryption-keys`); no service resolves it, so it never reaches a running host |
 | `dev` | `LINEAR_API_KEY`, `VK_PI`, `VK_HERMES`, `VK_GATE`, `BIFROST_ADMIN_PASSWORD` | `host-secrets-populate.service` (root) — files readable by the operator user; see [ADR 0001](./docs/adr/0001-operator-tool-secrets-via-run-secrets.md) |
 | `desktop` | `GIT_SIGNING_SSH_KEY` | `host-secrets-populate.service` (root), only when `my.desktop` — `/run/secrets/git-signing-key`, read by `git-ssh-signing-key.service` |
 | `openwebui` | `OPENWEBUI_TS_AUTHKEY`, `VK_OPENWEBUI`, `WEBUI_SECRET_KEY` | `openwebui-secrets.service` (feeds the `openwebui` quadlet pod) |
@@ -294,6 +295,7 @@ fetch secrets from BWS — API keys are expected in the environment already:
 |--------------|---------|
 | `lumquat-tailscale-auth-key` | host `tailscale` on lumquat (`host-lumquat` scope) |
 | `yuzu-tailscale-auth-key` | host `tailscale` on yuzu (`host-yuzu` scope) |
+| `lumquat-luks-passphrase` | lumquat's LUKS passphrase, install-time only (`install-lumquat` scope) |
 | `NIX_FLAKEHUB_CACHE_TOKEN` | `determinate-nixd` cache auth |
 | `webui-secret-key` | openwebui session-signing key (`WEBUI_SECRET_KEY`) |
 | `deepseek-api-key` | bifrost |
