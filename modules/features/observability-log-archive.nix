@@ -10,10 +10,14 @@
 #
 #   1. For each of the past `catchUpDays` UTC days with no day-file yet (and
 #      for each day named on the command line, which is re-exported even if
-#      present): query VictoriaLogs for `_time:[day, day+1)`, redact, zstd,
-#      write a temp file beside the target, rename it into place. A day-file
-#      therefore exists only when complete, and a plain re-run is a no-op —
-#      the idempotency the ticket asks for.
+#      present): count the day's rows in VictoriaLogs, then for each hour
+#      spool `_time:[hour, hour+1)` to a temp file, redact it, zstd it onto a
+#      temp file beside the target. Rename that into place only if it holds
+#      exactly the counted lines. A day-file therefore exists only when
+#      complete, and a plain re-run is a no-op — the idempotency the ticket
+#      asks for. A day that fails (no rows, a broken or short stream) does
+#      not stop the others: the run carries on and fails at the end
+#      (BOX-420).
 #   2. Delete day-files older than the retention, by the date in their path.
 #   3. ExecStartPost moves the `logs` success stamp; the freshness check
 #      publishes it, and the generic stale rule fires after 2 days without.
@@ -22,6 +26,7 @@
 # an empty day-file: the run exports what it can, then exits non-zero, so the
 # stamp stays put and the day is retried by every run until it leaves the
 # catch-up window. A healthy host logs every day; an empty one is lost data.
+# A day that leaves the window still failing must be exported by name.
 #
 # Today is never exported (it is not closed), and the catch-up window is why
 # one missed run heals itself instead of leaving a hole.
@@ -142,6 +147,7 @@
           pkgs.coreutils
           pkgs.curl
           pkgs.findutils
+          pkgs.jq
           pkgs.zstd
           redactor
         ];
@@ -154,39 +160,80 @@
           url=$LOG_ARCHIVE_URL
           dir=$LOG_ARCHIVE_DIR
           today=$(date -u +%F)
-          # Days that came back empty. The run carries on (other days and
-          # retention still happen) and fails at the end.
-          empty_days=()
+          # Days that failed: empty, short, or a broken stream. The run carries
+          # on (other days and retention still happen) and fails at the end.
+          failed_days=()
 
           dayfile() { echo "$dir/''${1:0:4}/''${1:5:2}/''${1:8:2}.jsonl.zst"; }
 
-          export_day() {
-            local day=$1 next file tmp
-            next=$(date -u -d "$day + 1 day" +%F)
-            file=$(dayfile "$day")
-            mkdir -p "$(dirname "$file")"
-            tmp=$(mktemp "$(dirname "$file")/.$(basename "$file").XXXXXX")
-            # shellcheck disable=SC2064 # expand now: $tmp is local
-            trap "rm -f '$tmp'" EXIT
-            curl -sS --fail --no-buffer "$url/select/logsql/query" \
-              --data-urlencode "query=_time:[''${day}T00:00:00Z, ''${next}T00:00:00Z)" \
-              | log-archive-redact "$LOG_ARCHIVE_REDACTIONS" \
-              | zstd -q -12 -T0 > "$tmp"
-            zstd -tq "$tmp"
+          # VictoriaLogs counts the time it spends blocked on a slow reader
+          # against its query limit (-search.maxQueryDuration, 30 s; the
+          # `timeout` query arg cannot raise it), and on hitting it breaks the
+          # already-started stream. The redactor is that slow reader (~3k
+          # lines/s), so each window is first spooled to a private temp file at
+          # the store's own speed (a 735k-line day takes 3 s), then redacted
+          # from there. Hourly windows keep the spool to one hour's raw JSON
+          # (~2 KB a line) rather than a whole day's (1.5 GB on 2026-12-02).
+          # The spool is the unit's PrivateTmp (local disk; systemd removes it
+          # even after a kill). BOX-420.
+          query() { # logsql: the response body on stdout
+            curl -sS --fail "$url/select/logsql/query" --data-urlencode "query=$1"
+          }
+
+          # Writes the day, redacted and compressed, to $2, using $3 as the
+          # spool. Fails unless every line VictoriaLogs holds for the day was
+          # written: a stream can end short with no error from curl, and
+          # `zstd -t` checks only the compression. A row landing mid-export
+          # makes the counts disagree too; the day is then retried next run.
+          # Lines are counted after redaction: the redactor writes exactly one
+          # newline-terminated line per record (`json.dumps` escapes newlines).
+          write_day() {
+            local day=$1 tmp=$2 spool=$3 start next window expected written h
+            start=$(date -u -d "$day" +%s) || return 1
+            next=$(date -u -d "@$((start + 86400))" +%F) || return 1
+            window="''${day}T00:00:00Z, ''${next}T00:00:00Z"
+            expected=$(query "_time:[$window) | stats count() n" | jq -rs '.[0].n // 0') || return 1
             # Every closed day has logs on a healthy host, so none means they
             # were lost (or never arrived). Not a day-file: no file means the
             # next run retries it, and the failed run keeps the stamp still so
             # the stale alert says so.
-            if [ "$(zstd -dc "$tmp" 2>/dev/null | head -c 1 | wc -c)" -eq 0 ]; then
+            if [ "$expected" -eq 0 ]; then
               echo "error: $day has no logs in VictoriaLogs; no day-file written" >&2
-              rm -f "$tmp"
-              trap - EXIT
-              empty_days+=("$day")
-              return 0
+              return 1
             fi
-            chmod 0644 "$tmp"
-            mv -f "$tmp" "$file"
+            for h in $(seq 0 23); do
+              # Epoch arithmetic: `date -d "… 23:00 + 1 hour"` reads `+ 1` as a
+              # timezone.
+              window="$(date -u -d "@$((start + h * 3600))" +%FT%TZ), $(date -u -d "@$((start + (h + 1) * 3600))" +%FT%TZ)" || return 1
+              query "_time:[$window)" > "$spool" || return 1
+              # One zstd frame per hour; zstd reads concatenated frames as one.
+              log-archive-redact "$LOG_ARCHIVE_REDACTIONS" < "$spool" \
+                | zstd -q -12 -T0 >> "$tmp" || return 1
+            done
+            zstd -tq "$tmp" || return 1
+            written=$(zstd -dc "$tmp" | wc -l) || return 1
+            if [ "$written" -ne "$expected" ]; then
+              echo "error: $day: wrote $written lines, VictoriaLogs holds $expected; no day-file written" >&2
+              return 1
+            fi
+          }
+
+          # Called as `export_day … || failed_days+=…`, where errexit does not
+          # apply (not even inside), so every step checks its own status.
+          export_day() {
+            local day=$1 file tmp spool ok=1
+            file=$(dayfile "$day")
+            mkdir -p "$(dirname "$file")" || return 1
+            tmp=$(mktemp "$(dirname "$file")/.$(basename "$file").XXXXXX") || return 1
+            spool=$(mktemp) || { rm -f "$tmp"; return 1; }
+            # shellcheck disable=SC2064 # expand now: both are local
+            trap "rm -f '$tmp' '$spool'" EXIT
+            if ! { write_day "$day" "$tmp" "$spool" && chmod 0644 "$tmp" && mv -f "$tmp" "$file"; }; then
+              ok=0
+            fi
+            rm -f "$tmp" "$spool"
             trap - EXIT
+            [ "$ok" -eq 1 ] || return 1
             echo "exported $day to $file"
           }
 
@@ -203,10 +250,12 @@
             fi
           done
 
-          for day in "$@"; do export_day "$day"; done
+          for day in "$@"; do export_day "$day" || failed_days+=("$day"); done
           for i in $(seq "$LOG_ARCHIVE_CATCH_UP_DAYS" -1 1); do
             day=$(date -u -d "$today - $i days" +%F)
-            [ -e "$(dayfile "$day")" ] || export_day "$day"
+            # A day named on the command line has had its try this run.
+            [[ " $* " == *" $day "* ]] && continue
+            [ -e "$(dayfile "$day")" ] || export_day "$day" || failed_days+=("$day")
           done
 
           # Retention, by the date in the path. Anything that is not a
@@ -225,8 +274,8 @@
           # Temp files of a run that was killed outright (no EXIT trap).
           find "$dir" -name '.*.jsonl.zst.*' -mmin +1440 -delete
 
-          if [ ''${#empty_days[@]} -gt 0 ]; then
-            echo "failed: no logs in VictoriaLogs for ''${empty_days[*]}" >&2
+          if [ ''${#failed_days[@]} -gt 0 ]; then
+            echo "failed: no day-file written for ''${failed_days[*]}" >&2
             exit 1
           fi
         '';
