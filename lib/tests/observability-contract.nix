@@ -1352,9 +1352,77 @@ let
   # The unit's catch-up window, read from its environment. Every day in it
   # gets a line in the scratch store; the test then widens it by one empty day.
   catchUpDays = lib.toInt (gatheredExportEnv.LOG_ARCHIVE_CATCH_UP_DAYS or "7");
-  # The planted lines, the non-UTF-8 one, and one filler for each of days
-  # 3..catchUpDays.
-  ingestedCount = builtins.length plantedLogLines + 1 + (catchUpDays - 2);
+  # ── BOX-420: days the export must survive ──
+  #
+  # The scratch store runs with a 1 s `-search.maxQueryDuration` (production:
+  # the 30 s default). VictoriaLogs counts the time it spends blocked on a slow
+  # reader against that limit, and on hitting it writes its error into the
+  # already-started chunked body: curl's "chunk hex-length char not a hex
+  # digit". The redactor reads ~3k lines/s, so a day piped straight from curl
+  # into it dies once it is too big to redact inside the limit. On calamansi
+  # that was 2026-12-02 (735k lines, a lumquat user@1001 spike), and every run
+  # died there, oldest day first, so no later day was exported either.
+  #
+  # The heavy day is that, scaled to the 1 s limit: ~1 KB lines, 30 MB, far
+  # more than the socket buffers hold and seconds of redaction.
+  heavyDayLines = 30000;
+  # Days served through `streamBreaker` (below): one whose stream ends early
+  # but cleanly, one whose stream breaks, and an ordinary one after them.
+  proxiedDayLines = 3;
+  # The planted lines, the non-UTF-8 one, one filler for each of days
+  # 3..catchUpDays, the heavy day, and the three proxied days.
+  ingestedCount =
+    builtins.length plantedLogLines + 1 + (catchUpDays - 2) + heavyDayLines + 3 * proxiedDayLines;
+
+  # A VictoriaLogs stand-in that forwards to the scratch store but damages
+  # the export query (not the `stats` count) for two named days, in the two
+  # ways a stream can go wrong without an HTTP error status:
+  #   SHORT_DAY  every window loses its last line; the body is well-formed,
+  #              so curl exits 0 and every line the redactor sees is JSON.
+  #   BROKEN_DAY a window with rows stops halfway through its body, short of
+  #              its Content-Length, so curl fails after a 200 (as with the
+  #              chunk error). Empty windows pass, so the break is mid-day.
+  streamBreaker = builtins.toFile "stream-breaker.py" ''
+    import os
+    import sys
+    import urllib.parse
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    UPSTREAM, PORT = sys.argv[1], int(sys.argv[2])
+    SHORT, BROKEN = os.environ["SHORT_DAY"], os.environ["BROKEN_DAY"]
+
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            query = urllib.parse.parse_qs(body.decode()).get("query", [""])[0]
+            req = urllib.request.Request(UPSTREAM + self.path, data=body, headers={
+                "Content-Type": self.headers.get("Content-Type", "")})
+            with urllib.request.urlopen(req) as r:
+                data = r.read()
+            day = query[len("_time:["):][:10] if query.startswith("_time:[") else ""
+            export = "| stats" not in query
+            if export and day == SHORT and data:
+                data = b"".join(data.splitlines(keepends=True)[:-1])
+            self.send_response(200)
+            self.send_header("Content-Type", "application/stream+json")
+            if export and day == BROKEN and data:
+                self.send_header("Content-Length", str(len(data) + 100))
+                self.end_headers()
+                self.wfile.write(data[:len(data) // 2])
+                self.close_connection = True
+                return
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+  '';
 
   logExportTest =
     let
@@ -1381,6 +1449,7 @@ let
           hostCfg.services.victorialogs.package
           pkgs.curl
           pkgs.jq
+          pkgs.python3
           pkgs.zstd
         ];
       }
@@ -1395,13 +1464,18 @@ let
         }
 
         victoria-logs -storageDataPath="$TMPDIR/vl" -httpListenAddr=127.0.0.1:19428 \
-          -retentionPeriod=100y > vl.log 2>&1 &
+          -retentionPeriod=100y -search.maxQueryDuration=1s > vl.log 2>&1 &
         for _ in $(seq 1 100); do curl -sf http://127.0.0.1:19428/health >/dev/null && break; sleep 0.1; done
 
         today=$(date -u +%F)
         y=$(date -u -d "$today - 1 day" +%F)
         b=$(date -u -d "$today - 2 days" +%F)
         old=$(date -u -d "$today - 30 days" +%F)
+        # BOX-420's days, outside the catch-up window (and the gap day below).
+        heavy=$(date -u -d "$today - 10 days" +%F)
+        short=$(date -u -d "$today - 11 days" +%F)
+        broken=$(date -u -d "$today - 12 days" +%F)
+        good=$(date -u -d "$today - 13 days" +%F)
         dayfile() { echo "$LOG_ARCHIVE_DIR/''${1:0:4}/''${1:5:2}/''${1:8:2}.jsonl.zst"; }
 
         sed -e "s/@Y@/$y/g" -e "s/@B@/$b/g" -e "s/@T@/$today/g" ${fixture} \
@@ -1418,6 +1492,22 @@ let
         # store with no gaps, as a healthy host has.
         for i in $(seq 3 ${toString catchUpDays}); do
           printf '{"_time":"%sT06:00:00Z","_msg":"filler","host":"lumquat"}\n' "$(date -u -d "$today - $i days" +%F)"
+        done | curl -sS --fail -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
+          'http://127.0.0.1:19428/insert/jsonline?_stream_fields=host'
+
+        # The heavy day: one ~1 KB line every 2 s from midnight, across 17 hours.
+        awk -v d="$heavy" -v n=${toString heavyDayLines} 'BEGIN {
+          pad = sprintf("%0900d", 0)
+          for (i = 0; i < n; i++) {
+            t = 2 * i
+            printf "{\"_time\":\"%sT%02d:%02d:%02dZ\",\"_msg\":\"heavy %d %s\",\"host\":\"lumquat\"}\n", d, int(t / 3600), int(t / 60) % 60, t % 60, i, pad
+          }
+        }' | curl -sS --fail -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
+          'http://127.0.0.1:19428/insert/jsonline?_stream_fields=host'
+        for d in "$short" "$broken" "$good"; do
+          for i in $(seq 1 ${toString proxiedDayLines}); do
+            printf '{"_time":"%sT%02d:00:00Z","_msg":"proxied %s","host":"lumquat"}\n' "$d" "$((i * 5))" "$i"
+          done
         done | curl -sS --fail -X POST -H 'Content-Type: application/stream+json' --data-binary @- \
           'http://127.0.0.1:19428/insert/jsonline?_stream_fields=host'
 
@@ -1499,6 +1589,49 @@ let
         check "an explicit export of a day with no logs fails" bash -c '! "$@"' _ ${gatheredExportExecStart} "$empty"
         check "and writes no day-file" test ! -e "$(dayfile "$empty")"
         check "no temporary files are left after the failures" test -z "$(find "$LOG_ARCHIVE_DIR" -name '.*')"
+
+        # ── BOX-420 ──
+        # A day too big to redact inside the store's query limit. First, that
+        # the fixture reproduces the production failure: a reader slower than
+        # the limit gets a broken stream...
+        check "fixture: a slow reader of the heavy day is cut off by the query limit" \
+          bash -o pipefail -c '! curl -sS --fail --no-buffer "$1/select/logsql/query" \
+            --data-urlencode "query=_time:[$2T00:00:00Z, $3T00:00:00Z)" | { sleep 4; cat; } > /dev/null' \
+          _ "$LOG_ARCHIVE_URL" "$heavy" "$(date -u -d "$heavy + 1 day" +%F)"
+        # ...then that the export, a reader that slow, still gets all of it.
+        check "a day too big to redact inside the query limit exports" ${gatheredExportExecStart} "$heavy"
+        check "and its day-file holds every one of its lines" \
+          test "$(zstdcat "$(dayfile "$heavy")" | wc -l)" = ${toString heavyDayLines}
+        check "each of them once" \
+          test "$(zstdcat "$(dayfile "$heavy")" | jq -r ._msg | cut -d' ' -f2 | sort -u | wc -l)" = ${toString heavyDayLines}
+
+        # Streams that go wrong without an HTTP error, served by the breaker.
+        SHORT_DAY=$short BROKEN_DAY=$broken python3 ${streamBreaker} "$LOG_ARCHIVE_URL" 19429 > breaker.log 2>&1 &
+        for _ in $(seq 1 100); do
+          curl -sf -X POST http://127.0.0.1:19429/select/logsql/query --data-urlencode 'query=* | limit 1' >/dev/null && break
+          sleep 0.1
+        done
+        proxied() { # day: the day's export query, through the breaker
+          curl -sS --fail http://127.0.0.1:19429/select/logsql/query \
+            --data-urlencode "query=_time:[$1T00:00:00Z, $(date -u -d "$1 + 1 day" +%F)T00:00:00Z)"
+        }
+        check "fixture: the short day's stream loses a line and still succeeds" \
+          test "$(proxied "$short" | wc -l)" = $((${toString proxiedDayLines} - 1))
+        fails() { ! "$@" > /dev/null; }
+        check "fixture: the broken day's stream fails after a 200" fails proxied "$broken"
+        # The broken day first: a failed day must not stop the days after it.
+        check "a run with a short and a broken day fails" \
+          bash -c '! LOG_ARCHIVE_URL=http://127.0.0.1:19429 "$@" 2> proxied.err' _ ${gatheredExportExecStart} "$broken" "$short" "$good"
+        check "and names both days" bash -c 'grep -q "$1" proxied.err && grep -q "$2" proxied.err' _ "$broken" "$short"
+        check "no day-file for the day whose stream ended short" test ! -e "$(dayfile "$short")"
+        check "no day-file for the day whose stream broke" test ! -e "$(dayfile "$broken")"
+        check "a day after the failed ones is still exported" \
+          test "$(zstdcat "$(dayfile "$good")" | wc -l)" = ${toString proxiedDayLines}
+        # The short stream alone: nothing but the count check can catch it.
+        check "a stream that ends short, cleanly, fails the run on its own" \
+          bash -c '! LOG_ARCHIVE_URL=http://127.0.0.1:19429 "$@"' _ ${gatheredExportExecStart} "$short"
+        check "and still writes no day-file for it" test ! -e "$(dayfile "$short")"
+        check "no temporary files are left after the broken streams" test -z "$(find "$LOG_ARCHIVE_DIR" -name '.*')"
 
         echo all-checks-ran >> "$results"
         if grep -q '^FAIL' "$results"; then

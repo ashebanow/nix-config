@@ -69,6 +69,10 @@ To replace a day-file (new redaction pattern; logs that arrived late after an
 outage), pass the UTC days. Only closed days (before today, UTC) are accepted,
 and only days still in VictoriaLogs (90 days) have anything to export.
 
+A plain run only looks back 7 days (the catch-up window). After an outage
+longer than that, name the older missing days the same way; each is exported
+only if it has no day-file or is named.
+
 ```sh
 exe=$(systemctl show observability-log-archive -p ExecStart --value | grep -o '/nix/store/[^ ;]*/bin/observability-log-archive' | head -1)
 cd /mnt/archive   # keeps the share mounted for the run
@@ -135,9 +139,22 @@ the 2-day allowance. Two in a row do.
 ## If the export fails
 
 - `journalctl -u observability-log-archive`: a failed run leaves no partial
-  day-file (temp file, then rename) and does not move the stamp.
-- `input line N is not JSON`: the VictoriaLogs stream was cut off or changed
-  shape; check `journalctl -u victorialogs`.
+  day-file (temp file, then rename) and does not move the stamp. A day that
+  fails does not stop the others: the run exports every day it can, then ends
+  with `failed: no day-file written for <days>`.
+- `error: … wrote N lines, VictoriaLogs holds M`: the day's stream ended short
+  without an error, or rows for that day landed mid-export. The next run
+  retries it.
+- `curl: (56) chunk hex-length char not a hex digit` (or another curl error
+  after the response started): VictoriaLogs cut the query off and wrote its
+  error into the body. `journalctl -u victorialogs` says why; "couldn't be
+  executed in N seconds" is `-search.maxQueryDuration` (30 s). The export
+  spools each hour at the store's speed before redacting it, so only an hour
+  too big to *read* in 30 s hits that now (BOX-420: a 735k-line day read in
+  3 s; it failed only while the redactor was reading straight off the stream).
+  The `timeout` query arg cannot raise the limit.
+- `input line N is not JSON`: the VictoriaLogs stream changed shape; check
+  `journalctl -u victorialogs`.
 - `error: … has no logs in VictoriaLogs`: that closed UTC day came back with
   no rows. The run exports every other day, then fails without writing a
   day-file for it or moving the stamp, and every later run retries it until
