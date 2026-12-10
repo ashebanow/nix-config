@@ -86,3 +86,17 @@ The workload peaked at 6 jobs at once, almost always fewer. A hyprblue daily run
 - A real observability catch-up spike hasn't been seen. It could be provoked (pause vmagent's remote-write for an hour, then release it) or simply watched for.
 - 13 days of history, not 30.
 - The llama.cpp throughput test under a parallel CI build, on lumquat.
+
+## Operator corrections (2026-12-10)
+
+**Catch-up spikes.** Calamansi's catch-up spikes were real, but they came from recovery work: after a bug, the stack was rebooted and scripts reprocessed a backlog of data. That is operational repair, not the observability platform's steady-state behavior, so there's nothing to provoke or measure as a platform property. The calamansi budget doesn't change, because the low CPU and I/O weights already make CI give way to any such repair run. The "provoke a catch-up spike" gap above is dropped.
+
+**lumquat's model reservation can come down.** The 106 GB GTT pool is far more than models use in practice (62 GB today). The operator is willing to cut the reservation to 96 GB or 88 GB, which is a `ttm.pages_limit` and `amdgpu.vis_vramlimit` change (see `docs/lumquat-hardware.md`). That's about 124 GiB usable, minus the model reservation, minus about 12 GB for the OS and containers:
+
+| Model reservation | Left for CI | lumquat slots | Fits the planned Q8 256K Qwen (~89 GB)? |
+|---|---|---|---|
+| 106 GB (today) | ~6–10 GB | 1 (tight) | yes, with ~17 GB of KV headroom |
+| 96 GB | ~16 GB | 1 full, or 2 at 8 GB | yes, with ~7 GB of KV headroom |
+| 88 GB | ~24 GB | 2 full | **no**: a context or quant trade-off would be needed |
+
+With either cut, CI gets a static limit that is safe without a drain-before-model-load hook, as long as models stay within the new reservation. The memory-bandwidth question (how much CI slows llama.cpp) is still open and still gates anything beyond one slot.
