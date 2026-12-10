@@ -232,18 +232,18 @@ let
   #
   # remoteBuilder = false: calamansi is a deployment target, not a build host.
   #
-  # chezmoiActivation = false, deliberately, though calamansi *is* headless:
-  # its dotfiles will be applied by hand. The only way this flake builds
-  # calamansi is `nixos-rebuild --target-host` over the tailnet, and the BWS
-  # bootstrap token (BOX-174) is not installed on a machine the operator does
-  # not sit at; an activation whose chezmoi apply has no token is a failure mode
-  # worth not owning. Nothing calamansi runs depends on chezmoi-managed
-  # dotfiles. Revisit if a dotfile ever matters there.
+  # chezmoiActivation = true, as on lumquat (BOX-421): calamansi has the BWS
+  # bootstrap token (/var/lib/secrets/bws-access-token) and is deployed with
+  # `nh os switch` on itself. The cost, shared with lumquat: each boot, and each
+  # switch that changes the Home Manager generation, needs Bitwarden and GitHub
+  # reachable, or home-manager-podman fails. System services, the observability
+  # stack included, do not depend on it.
   calamansi = mkNixosHost {
     hostName = "calamansi";
     username = "podman";
     homeDirectory = "/home/podman";
     hmStateVersion = "26.05";
+    chezmoiActivation = true;
   };
 
   yuzu = mkNixosHost {
