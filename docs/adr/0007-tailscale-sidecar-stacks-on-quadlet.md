@@ -176,7 +176,11 @@ emptied memory's netns (only `lo` and `tailscale0` remained), tailscaled paused 
 stack was dark for 3.5 hours while all three containers still reported `active (running)`
 (BOX-439). Both now declare a dedicated bridge (`network = "<name>-internal"`), which the helper
 creates with a system unit following `podman-network-llm-internal`'s shape, and the pod waits for
-it, bounded. A stack on its own bridge still keeps MagicDNS (`tsAcceptDns` defaults true): unlike
+it, bounded. The wait *also creates* the network when it is missing: a network's system unit is
+`WantedBy=multi-user.target`, which only acts at boot, so on the first switch that adds a network
+nothing starts the unit (the target is already active) and a wait-only pre-start spins to its
+timeout with the pod stuck in `start-pre`. That is what the first BOX-440 deploy did. A stack on
+its own bridge still keeps MagicDNS (`tsAcceptDns` defaults true): unlike
 bifrost, which must preserve aardvark for `qwen-35b-a3b`, nothing on these bridges needs resolving
 by name. The bridges are deliberately per stack rather than shared, so Open WebUI is not on the
 same L2 as the model containers and cannot reach `qwen-35b-a3b` past the gateway.
