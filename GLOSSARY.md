@@ -39,3 +39,7 @@ _Avoid_: poller (that is how it works, not what it is), webhook relay, sync serv
 **PR run**:
 A CI run started for one head commit of a same-repo pull request, testing what the PR would produce if merged. A new head commit means a new PR run.
 _Avoid_: PR build, pull_request run (Forgejo never sees GitHub's PR events)
+
+**On-demand run**:
+A CI run a person starts by hand for a branch's current commit on GitHub, rather than one started by a push, a schedule or the GitHub bridge. On a branch with an open PR, it is a PR run.
+_Avoid_: manual build, re-run (that means repeating a specific run)
