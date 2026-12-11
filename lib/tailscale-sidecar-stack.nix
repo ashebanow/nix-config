@@ -190,10 +190,20 @@ let
 
   # The pod cannot order against the system unit that makes its bridge, so it
   # waits (bounded) instead, and the log says why it gave up.
+  #
+  # It also *creates* the network when missing, rather than only waiting. The
+  # system unit is `WantedBy=multi-user.target`, which only starts it at boot:
+  # on the first `switch` that adds a network, multi-user.target is already
+  # active, so nothing pulls the unit in and a wait-only pre-start spins for its
+  # full timeout with both pods stuck in `start-pre` (observed on the first
+  # BOX-440 deploy). Creating it here is safe because the guard is idempotent
+  # and this runs as the same user the system unit does; the system unit stays
+  # as the thing that repairs the network on a podman package bump.
   waitForNetwork = lib.optionalString (network != null) (
     pkgs.writeShellScript "${name}-wait-for-${network}" ''
       for _ in $(${pkgs.coreutils}/bin/seq 120); do
         ${podman}/bin/podman network exists ${network} && exit 0
+        ${podman}/bin/podman network create ${network} >/dev/null 2>&1 || true
         ${pkgs.coreutils}/bin/sleep 1
       done
       echo "ERROR: podman network ${network} not present after 120s; check podman-network-${network}.service" >&2
