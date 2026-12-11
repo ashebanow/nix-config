@@ -357,6 +357,67 @@ let
     '';
   };
 
+  # ── Uplink check (BOX-439) ──────────────────────────────────────────
+  #
+  # The 2026-12-11 outage: the pod's netns lost its uplink (`eno1` for a
+  # `pasta` pod, a veth for a bridge one) when the host's link flapped, and
+  # because the infra container kept running podman never put it back. The
+  # netns was left with only `lo` and `tailscale0`, so tailscaled correctly
+  # paused itself — and every BOX-365 alert stayed quiet, because all three
+  # containers were `active (running)` the whole time. The break is one layer
+  # below what those alerts observe.
+  #
+  # Nothing written for that layer existed, and restarting `<stack>-ts` cannot
+  # repair it (the namespace is the pod's, not the sidecar's): it just moves
+  # the failure to "cannot resolve DNS". Only a pod restart recreates the
+  # netns. So this check asks the one question those alerts cannot — does the
+  # pod's namespace still have a route off the machine? — and reports it as
+  # `<prefix>_uplink` so an alert can fire on it directly.
+  #
+  # `podman exec <stack>-ts ip -o addr` rather than `nsenter`: the sidecar
+  # image has `ip`, and `podman exec` works as the owning user, so this needs
+  # no root and no `unreadableAs` escape hatch. The sidecar shares the pod's
+  # netns, so its interfaces are the pod's. Reported for the *sidecar* rather
+  # than the infra container because the sidecar is the one with `ip`.
+  #
+  # "Has an uplink" means an interface that is not loopback, not tailscale0 and
+  # carries an address. Both pod network modes satisfy it (pasta copies
+  # `eno1`; bridge gives `eth0`), and the broken state — only `lo` and
+  # `tailscale0` — does not.
+  uplinkName = "quadlet-stack-uplink-${name}";
+  uplinkCheck = {
+    inherit user;
+    interval = "1m";
+    # `podman exec` is how the check reaches the pod's netns unprivileged.
+    path = [ pkgs.podman ];
+    script = obs.textfileScript uplinkName ''
+      # A container that is not running cannot report interfaces; that is
+      # QuadletStackContainerNotRunning's job, so report "no result" here
+      # rather than a second, misleading 0.
+      if out=$(podman exec ${name}-ts ip -o addr 2>/dev/null); then
+        uplink=0
+        while read -r line; do
+          case "$line" in
+            *" lo "* | *" tailscale0 "*) continue ;;
+          esac
+          # Only a line that parses as `<idx>: <dev> inet <addr>/<len>` counts;
+          # a device line with no inet is not an uplink.
+          case "$line" in
+            *" inet "* | *" inet6 "*) uplink=1 ;;
+          esac
+        done <<< "$out"
+        {
+          echo '# HELP quadlet_stack_uplink 1 when the pod netns still has an interface other than lo and tailscale0.'
+          echo '# TYPE quadlet_stack_uplink gauge'
+          echo 'quadlet_stack_uplink{stack="${name}"}' "$uplink"
+          echo '# HELP quadlet_stack_uplink_last_run_timestamp_seconds Unix time the uplink check last ran, whatever its result.'
+          echo '# TYPE quadlet_stack_uplink_last_run_timestamp_seconds gauge'
+          echo 'quadlet_stack_uplink_last_run_timestamp_seconds{stack="${name}"}' "$(date +%s)"
+        } | emit_textfile
+      fi
+    '';
+  };
+
   runbook =
     alert:
     "https://github.com/ashebanow/nix-config/blob/main/docs/runbooks/quadlet-stacks.md#${lib.toLower alert}";
@@ -445,6 +506,21 @@ let
               summary = "the ${name} stack probe on {{ $labels.instance }} has not run for 5+ minutes";
               description = "textfile-check-${probeName} has not published a result recently, so QuadletStackUnreachable for ${name} is blind. `systemctl status textfile-check-${probeName}.timer textfile-check-${probeName}.service` on {{ $labels.instance }}.";
             })
+            # The pod's namespace lost its uplink (BOX-439). Warning, not
+            # critical: the stack is unreachable, but QuadletStackUnreachable
+            # already pages for that, and this one exists to say *why* — the
+            # runbook's first step for a status-0 probe sends you at the
+            # sidecar's tailnet membership, which is where the symptom shows
+            # and never the cause. 2m so a pod restart (which drops this
+            # interface briefly) does not fire it.
+            (alertRule {
+              alert = "QuadletStackUplinkLost";
+              expr = "${probeSeries "quadlet_stack_uplink"} == 0";
+              for = "2m";
+              severity = "warning";
+              summary = "the ${name} pod on {{ $labels.instance }} has no uplink in its netns";
+              description = "The ${name} pod's network namespace has no interface other than `lo` and `tailscale0`, so nothing inside it can reach the network. Its tailscaled will have paused itself (\"all links down\") and every probe will time out. Restarting ${name}-ts does NOT fix this — the namespace belongs to the pod. Run `systemctl --user -M podman@ restart ${name}-pod` on {{ $labels.instance }} (this briefly drops ${name}-app), then check `podman exec ${name}-ts ip -o addr` for the uplink's return.";
+            })
           ];
         }
       ];
@@ -483,6 +559,7 @@ in
     # keeps index 0 (`lumquat-bifrost.0.yaml` is bifrost's log-growth rules).
     my.observability.rules.${name}.files = lib.mkAfter [ rulesFile ];
     my.observability.textfileChecks.${probeName} = probeCheck;
+    my.observability.textfileChecks.${uplinkName} = uplinkCheck;
 
     virtualisation.quadlet = {
       enable = true;

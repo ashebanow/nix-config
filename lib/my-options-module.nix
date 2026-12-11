@@ -903,6 +903,18 @@
                       A check that writes to its data must leave this `null`.
                     '';
                   };
+                  path = lib.mkOption {
+                    type = lib.types.listOf lib.types.package;
+                    default = [ ];
+                    example = lib.literalExpression "with pkgs; [ podman ]";
+                    description = ''
+                      Extra packages for the check's `PATH`, on top of the
+                      runner's own baseline (`sqlite`, `coreutils`, `jq`,
+                      `util-linux`). A check that shells out to a tool the
+                      baseline does not carry names it here, rather than
+                      depending on whatever the host happens to have.
+                    '';
+                  };
                 };
               }
             );

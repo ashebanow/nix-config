@@ -512,6 +512,7 @@ let
         "QuadletStackContainerMissing"
         "QuadletStackUnreachable"
         "QuadletStackProbeStale"
+        "QuadletStackUplinkLost"
       ];
       # What each stack's URL answers when the request went all the way
       # through the sidecar to the app. memory's MCP server wants a bearer
@@ -555,6 +556,8 @@ let
           ];
           check = cfg.my.observability.textfileChecks."quadlet-stack-probe-${name}" or null;
           script = if check == null then "" else check.script;
+          uplinkCheck = cfg.my.observability.textfileChecks."quadlet-stack-uplink-${name}" or null;
+          uplinkScript = if uplinkCheck == null then "" else uplinkCheck.script;
           url = "https://${p.tsHostname}.${domain}${p.path}";
           tsStart = builtins.readFile (
             lib.removeSuffix ":/ts-start.sh:ro" (
@@ -651,6 +654,28 @@ let
           (mustHave (
             check != null && check.user != "root" && check.unreadableAs == null
           ) "${name}: the probe must not run as root")
+          # The uplink check (BOX-439).
+          (mustHave (uplinkCheck != null) "${name}: textfile check quadlet-stack-uplink-${name} must exist")
+          (mustHave (has "podman exec ${name}-ts ip -o addr" uplinkScript) "${name}: the uplink check must read the sidecar's interfaces (it shares the pod netns and has ip)")
+          (mustHave (has "quadlet_stack_uplink{stack=\"${name}\"}" uplinkScript) "${name}: the uplink check must publish quadlet_stack_uplink for this stack")
+          (mustHave (
+            has "lo " uplinkScript && has "tailscale0" uplinkScript
+          ) "${name}: the uplink check must exclude lo and tailscale0 (the broken state was only those two)")
+          (mustHave (
+            uplinkCheck != null && uplinkCheck.user != "root"
+          ) "${name}: the uplink check must not run as root (podman exec works as the owning user)")
+          (mustHave (
+            uplinkCheck != null && uplinkCheck.interval == "1m"
+          ) "${name}: the uplink check must run every minute")
+          (mustHave (
+            has "quadlet_stack_uplink" (exprOf "QuadletStackUplinkLost")
+            && has "stack=\"${name}\"" (exprOf "QuadletStackUplinkLost")
+            && has "== 0" (exprOf "QuadletStackUplinkLost")
+          ) "${name}: QuadletStackUplinkLost must fire when the pod netns has no uplink")
+          (mustHave
+            (has "restart ${name}-pod" ((alert "QuadletStackUplinkLost").annotations.description or ""))
+            "${name}: QuadletStackUplinkLost must name the pod restart (a sidecar restart cannot repair the netns)"
+          )
         ];
     in
     lib.concatLists (lib.mapAttrsToList perStack probes)
