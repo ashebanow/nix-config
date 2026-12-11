@@ -11,7 +11,7 @@ Nothing in git or the Nix store holds a secret value.
 ┌────────────────────────────────────────────────────────────────┐
 │ BWS — "Homelab" project (single source of truth)              │
 │   lumquat-tailscale-auth-key, bifrost-tailscale-auth-key,     │
-│   mnemosyne-mcp-token, deepseek-api-key, anthropic-api-key-pi,│
+│   deepseek-api-key, anthropic-api-key-pi,                     │
 │   minimax-api-key, ...                                        │
 └───────────────────────────────┬────────────────────────────────┘
                                 │ bws://vault.bitwarden.com@<project>
@@ -35,7 +35,7 @@ Nothing in git or the Nix store holds a secret value.
   /run/secrets/linear-api-key     │
         │                         ▼
         ▼                 bifrost / openwebui /
-  tailscale authKeyFile   mnemosyne containers
+  tailscale authKeyFile   openwebui / bifrost containers
   determinate-nixd token
   `linear` CLI wrapper (operator user)
 ```
@@ -63,7 +63,6 @@ Tailscale auth key is issued per node, so the host scope is per node
 | `dev` | `LINEAR_API_KEY`, `VK_PI`, `VK_HERMES`, `VK_GATE`, `BIFROST_ADMIN_PASSWORD` | `host-secrets-populate.service` (root) — files readable by the operator user; see [ADR 0001](./docs/adr/0001-operator-tool-secrets-via-run-secrets.md) |
 | `desktop` | `GIT_SIGNING_SSH_KEY` | `host-secrets-populate.service` (root), only when `my.desktop` — `/run/secrets/git-signing-key`, read by `git-ssh-signing-key.service` |
 | `openwebui` | `OPENWEBUI_TS_AUTHKEY`, `VK_OPENWEBUI`, `WEBUI_SECRET_KEY` | `openwebui-secrets.service` (feeds the `openwebui` quadlet pod) |
-| `memory` | `MEMORY_TS_AUTHKEY`, `MNEMOSYNE_MCP_TOKEN` | `memory-secrets.service` (feeds the `memory` quadlet pod), `memory-health-check.service` |
 | `bifrost` | `BIFROST_TS_AUTHKEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `SUBQ_API_KEY`, `BIFROST_ADMIN_PASSWORD`, `VK_*` | `bifrost-secrets.service` (feeds the `bifrost` quadlet pod) |
 | `unifi-snmp` | `UNIFI_SNMP_USER`, `UNIFI_SNMP_PASSWORD` | SNMP collector on the observability host (resolved by hand for now) |
 | `alerting` | `PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY`, `HEALTHCHECKS_PING_URL` | Alertmanager on the observability host (BOX-329); accounts and values are set up by hand — see [`docs/runbooks/alerting-accounts.md`](./docs/runbooks/alerting-accounts.md) |
@@ -212,9 +211,9 @@ credential (or no `${CREDENTIALS_DIRECTORY}` at all, as under standalone
 credential that exists but cannot be read or is empty aborts the activation
 instead of degrading to an empty `BWS_ACCESS_TOKEN`.
 
-### Container secrets (bifrost, openwebui, memory) — podman secrets on tmpfs
+### Container secrets (bifrost, openwebui) — podman secrets on tmpfs
 
-All three stacks are quadlet pods, run by the `podman` user's systemd user
+Both stacks are quadlet pods, run by the `podman` user's systemd user
 manager, which has no `LoadCredential` access to the root-only BWS token. So a
 system unit per stack, `<stack>-secrets.service` (`User=podman`; the system
 manager reads the token as root and hands it over as a credential), runs
@@ -240,9 +239,6 @@ podman's OCI runtime spec
 holds its environment, secrets included, readable by `podman` and root. Quadlet
 runs containers with `--rm`, so it disappears when the container stops. The
 full table is in the ADR.
-
-The periodic `memory-health-check` resolves `MNEMOSYNE_MCP_TOKEN` with
-`secretspec run` directly (it is not a container).
 
 Re-running `<stack>-secrets.service` (a manual restart, or a deploy that changes
 `secretspec.toml` or the unit) restarts the stack's pod so the containers pick up
@@ -304,8 +300,6 @@ fetch secrets from BWS — API keys are expected in the environment already:
 | `gemini-api-key` | bifrost |
 | `subq-api-key` | bifrost (`SUBQ_API_KEY`; also the Decisions API when called directly) |
 | `OpenWebUI TS Auth Key` | openwebui tailscale sidecar |
-| `mnemo-tailscale-auth-key` | mnemosyne tailscale sidecar |
-| `mnemosyne-mcp-token` | mnemosyne MCP auth |
 | `bifrost-tailscale-auth-key` | bifrost tailscale sidecar (the `ai` node) |
 | `bifrost-admin-password` | bifrost dashboard / `/api` admin password (username `admin`, literal in `bifrost-config.json`); also the reliability gate (`dev` scope) |
 | `linear-mcp-api-key` | `linear` CLI on lumquat (`dev` scope → `/run/secrets/linear-api-key`); also the Darwin `secrets.sh` cache (dotfiles). Name predates the MCP → CLI move. |
@@ -333,7 +327,7 @@ Two pieces of the tailnet setup live only in the Tailscale admin console, so
 nothing in this repo will recreate them:
 
 - **Key expiry is disabled per node** for the server-side nodes (`lumquat`, and
-  the sidecar nodes `openwebui`, `memory`, `ai`). The tailnet's
+  the sidecar nodes `openwebui`, `ai`). The tailnet's
   `maxKeyDuration` is 180 days; without this, a sidecar silently drops off the
   tailnet twice a year and the service becomes unreachable with no local error.
   Check it whenever a new sidecar node joins.

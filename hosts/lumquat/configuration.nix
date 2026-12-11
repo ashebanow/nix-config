@@ -41,7 +41,6 @@
   my.cockpit = true;
   my.cockpitPort = 9090;
   my.zmx = true;
-  my.memory = true;
 
   # Observability — lumquat is an observability **agent**, not a host: it
   # collects its own metrics and ships them to calamansi, and stores nothing

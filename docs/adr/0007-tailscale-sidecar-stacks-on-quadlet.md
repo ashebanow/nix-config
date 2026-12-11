@@ -2,6 +2,13 @@
 
 Status: accepted (2026-12-01, BOX-361; pilot BOX-362)
 
+> **The memory stack was removed in BOX-441** (2026-12-11): it stored no real content and its
+> only consumer moved to a file-based memory. This ADR is kept as the record of the design, and
+> memory remains its worked example — it was the pilot stack and the reason much of this exists.
+> Read "memory" below as history where it describes the migration; bifrost and Open WebUI are
+> the stacks the decision actually governs today. Nothing here should be read as requiring a
+> memory stack to exist.
+
 The memory, bifrost and Open WebUI stacks each pair an app with a Tailscale sidecar that
 publishes it on the tailnet. They ran as `podman-compose` projects under one oneshot
 `*-compose.service` (`RemainAfterExit`), with the app joined to the sidecar's network namespace
@@ -174,7 +181,7 @@ helper also treats as a reason to retry.
 veth. That tied their uplinks to the host's physical link: on 2026-12-11 a host-side `eno1` flap
 emptied memory's netns (only `lo` and `tailscale0` remained), tailscaled paused itself, and the
 stack was dark for 3.5 hours while all three containers still reported `active (running)`
-(BOX-439). Both now declare a dedicated bridge (`network = "<name>-internal"`), which the helper
+(BOX-439). Both then declared a dedicated bridge (`network = "<name>-internal"`), which the helper
 creates with a system unit following `podman-network-llm-internal`'s shape, and the pod waits for
 it, bounded. The wait *also creates* the network when it is missing: a network's system unit is
 `WantedBy=multi-user.target`, which only acts at boot, so on the first switch that adds a network
@@ -184,6 +191,9 @@ its own bridge still keeps MagicDNS (`tsAcceptDns` defaults true): unlike
 bifrost, which must preserve aardvark for `qwen-35b-a3b`, nothing on these bridges needs resolving
 by name. The bridges are deliberately per stack rather than shared, so Open WebUI is not on the
 same L2 as the model containers and cannot reach `qwen-35b-a3b` past the gateway.
+
+memory's `memory-internal` went away with the stack (BOX-441); Open WebUI keeps `openwebui-internal`,
+and the `network` option remains the way any stack opts out of `pasta`.
 
 ## Consequences
 
