@@ -30,7 +30,7 @@ _: {
             nh
             nix-output-monitor # pretty-print nix build output (nom)
             nvd # diff nix store generations
-            nvtopPackages.full
+            nvtop
             procs
             tokei
           ])

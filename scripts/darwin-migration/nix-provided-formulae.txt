@@ -20,7 +20,7 @@ glances glances
 hyperfine hyperfine
 htop htop
 inxi inxi
-nvtop nvtopPackages.full
+nvtop nvtop
 procs procs
 tokei tokei
 atuin atuin
