@@ -213,7 +213,7 @@ _: {
             coreutils
             jq
             util-linux
-          ];
+          ] ++ check.path;
           serviceConfig = {
             Type = "oneshot";
             # The owning user of whatever the check reads. A check with an
