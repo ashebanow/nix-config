@@ -43,3 +43,7 @@ _Avoid_: PR build, pull_request run (Forgejo never sees GitHub's PR events)
 **On-demand run**:
 A CI run a person starts by hand for a branch's current commit on GitHub, rather than one started by a push, a schedule or the GitHub bridge. On a branch with an open PR, it is a PR run.
 _Avoid_: manual build, re-run (that means repeating a specific run)
+
+**Job secret**:
+A credential a CI job reads at run time, declared per repo and delivered by Forgejo. It only ever reaches local runners, and only default-branch runs use it.
+_Avoid_: CI secret, runner credential (that is a runner's own registration)
