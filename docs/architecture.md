@@ -220,7 +220,6 @@ _: {
   my.access = true;     # Tailscale + SSH
   my.cockpit = true;    # Cockpit web UI (system administration)
   my.secrets = true;    # BWS + SecretSpec host secrets
-  my.memory = true;     # Mnemosyne memory layer
 }
 ```
 
@@ -464,7 +463,7 @@ scripts/populate-host-secrets.sh # materializes the 2 file-backed host secrets
   the per-node `host-<host>` scope against the `production` profile and writes
   `/run/secrets/tailscale-auth-key` and `/run/secrets/flakehub-token` (the only
   file-backed consumers).
-- **Container secrets** (memory, bifrost, Open WebUI): each stack is a quadlet
+- **Container secrets** (bifrost, Open WebUI): each stack is a quadlet
   pod. `<stack>-secrets.service` resolves the scope with `secretspec run` into
   podman secrets (shell driver, values in a tmpfs RuntimeDirectory) that the
   containers receive as `Secret=...,type=env`; no value in `podman inspect` or

@@ -1159,13 +1159,6 @@
       '';
     };
 
-    # Memory feature (Mnemosyne)
-    memory = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "Enable Mnemosyne memory layer for AI agents.";
-    };
-
     # Desktop workstation feature (NixOS hosts with a graphical session).
     # Distinct from `access`/`llm`: a desktop can also be an SSH target, but
     # this flag is what switches the host to workstation user defaults (zsh

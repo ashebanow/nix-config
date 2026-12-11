@@ -157,7 +157,6 @@ layout and is never touched:
 
 <!-- destroys:lumquat -->
 - Model files: re-downloadable, but large; budget the download time before the host serves again.
-- The memory (mnemosyne) database: restore from its existing backup.
 - Container state (podman volumes, images): images re-pull; anything only in a volume is lost.
 <!-- /destroys -->
 

@@ -195,7 +195,7 @@
           # terminal inherits the server's environment, and the module's value
           # is meant for a dedicated `rex` user. For an account that runs
           # rootless podman it is wrong: podman and `systemctl --user` look
-          # under /run/rex, so in a Rex pane on lumquat `podman exec memory-app`
+          # under /run/rex, so in a Rex pane on lumquat `podman exec openwebui-app`
           # failed with "container does not exist: open /run/rex/crun/...".
           #
           # Rex itself is unaffected: the module also sets REX_RUNTIME_DIR to

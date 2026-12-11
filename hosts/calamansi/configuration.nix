@@ -114,7 +114,7 @@ in
   #
   # Deliberately not carried over from lumquat either, because each is specific
   # to what lumquat does rather than to being a server: my.llm* and
-  # my.bifrostServe (AI serving), my.memory, my.zmx.
+  # my.bifrostServe (AI serving), my.zmx.
 
   # Rex — a server for the `podman` account, published through Rex's own tailnet
   # node (BOX-292), reachable as calamansi-rex.fluffy-walleye.ts.net.

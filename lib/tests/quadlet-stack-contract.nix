@@ -1,5 +1,6 @@
-# Contract test for the Tailscale-sidecar quadlet stacks (BOX-361; the memory
-# stack is the pilot, BOX-362). The design is in docs/adr/0007.
+# Contract test for the Tailscale-sidecar quadlet stacks (BOX-361; memory was
+# the pilot, BOX-362, and was removed in BOX-441). The design is in
+# docs/adr/0007.
 #
 # Run: nix eval --impure --file lib/tests/quadlet-stack-contract.nix --json
 #
@@ -36,17 +37,6 @@ let
   # name: the stack (pod) name; secrets: every variable of its secretspec
   # scope, which must never appear as `NAME=value` in anything Nix renders.
   stacks = [
-    {
-      name = "memory";
-      tsKey = "MEMORY_TS_AUTHKEY";
-      # Its own bridge (BOX-440), so the pod waits on a network a system unit
-      # makes and a failed start retries.
-      network = "memory-internal";
-      secrets = [
-        "MEMORY_TS_AUTHKEY"
-        "MNEMOSYNE_MCP_TOKEN"
-      ];
-    }
     {
       name = "bifrost";
       tsKey = "BIFROST_TS_AUTHKEY";
@@ -354,47 +344,6 @@ let
       ) "a unit still orders after ${s.name}-compose.service")
     ];
 
-  memoryExtra =
-    let
-      ts = q.containers.memory-ts;
-      app = q.containers.memory-app;
-      build = q.builds.mnemosyne;
-      dockerfile = ../../containers/mnemosyne/Dockerfile;
-      hash = builtins.substring 0 12 (builtins.hashFile "sha256" dockerfile);
-      # `has` cannot take a string that carries store-path context.
-      imageDir = builtins.unsafeDiscardStringContext "${../../containers/mnemosyne}";
-      mustHave = ok: msg: { inherit ok msg; };
-    in
-    [
-      # The health check waits (bounded) for the stack, in the user manager.
-      (mustHave (
-        let
-          pre = cfg.systemd.services.memory-health-check.serviceConfig.ExecStartPre or null;
-        in
-        pre != null && has "memory-wait-for-stack" (toString pre)
-      ) "memory-health-check must have the bounded wait-for-stack ExecStartPre")
-      (mustHave (
-        let
-          waitText = builtins.readFile (
-            toString cfg.systemd.services.memory-health-check.serviceConfig.ExecStartPre
-          );
-        in
-        has "memory-user-systemctl" waitText && !(has "XDG_RUNTIME_DIR" waitText)
-      ) "the health check's wait must use the stack's user-systemctl helper, not its own XDG_RUNTIME_DIR")
-      (mustHave (
-        build.owner == q.pods.memory.owner
-      ) "the build unit must belong to the stack's user manager")
-      # The tailnet identity lives in the existing named volume.
-      (mustHave (has "Volume=memory_ts-state:/var/lib/tailscale" ts.text) "memory-ts must reuse the memory_ts-state volume")
-      (mustHave (has "Volume=/var/lib/mnemosyne:/data" app.text) "memory-app must keep the /var/lib/mnemosyne bind mount")
-      (mustHave (hasLine "Exec=/bin/sh /ts-start.sh" ts.text) "memory-ts must run the mounted start script")
-      # A Dockerfile change changes the tag, which changes the app's unit text,
-      # which restarts it; the .build unit rebuilds on its own restart.
-      (mustHave (has "File=${imageDir}/Dockerfile" build.text) "the build unit must build the repo Dockerfile")
-      (mustHave (has ":${hash}" build.text) "the image tag must carry the Dockerfile hash")
-      (mustHave (has "Image=${build.ref}" app.text) "memory-app must reference the build unit")
-    ];
-
   bifrostExtra =
     let
       pod = q.pods.bifrost;
@@ -554,14 +503,9 @@ let
         "QuadletStackUplinkLost"
       ];
       # What each stack's URL answers when the request went all the way
-      # through the sidecar to the app. memory's MCP server wants a bearer
-      # token, so its own 401 is the proof; a dead backend is serve's 502.
+      # through the sidecar to the app. A dead backend is serve's 502, so
+      # each expects the status only the app itself produces.
       probes = {
-        memory = {
-          tsHostname = "memory";
-          path = "/health";
-          status = 401;
-        };
         bifrost = {
           tsHostname = "ai";
           path = "/health";
@@ -720,26 +664,18 @@ let
     lib.concatLists (lib.mapAttrsToList perStack probes)
     ++ [
       (mustHave (
-        !(builtins.pathExists ../../modules/features/memory.rules.yaml)
-        && !(builtins.pathExists ../../modules/features/openwebui.rules.yaml)
-      ) "the stopgap memory.rules.yaml / openwebui.rules.yaml must be replaced by generated rules")
+        !(builtins.pathExists ../../modules/features/openwebui.rules.yaml)
+      ) "the stopgap openwebui.rules.yaml must be replaced by generated rules")
     ];
   # end BOX-365 (stack-alerts)
 
-  assertions =
-    lib.concatMap stackAssertions stacks ++ memoryExtra ++ bifrostExtra ++ openwebuiExtra ++ box365;
+  assertions = lib.concatMap stackAssertions stacks ++ bifrostExtra ++ openwebuiExtra ++ box365;
   failed = builtins.filter (a: !a.ok) assertions;
 in
 if failed == [ ] then
   {
     ok = true;
     checked = builtins.length assertions;
-    memory = {
-      pod = q.pods.memory.text;
-      ts = q.containers.memory-ts.text;
-      app = q.containers.memory-app.text;
-      build = q.builds.mnemosyne.text;
-    };
   }
 else
   throw "quadlet stack contract broken:\n${lib.concatMapStringsSep "\n" (a: "  - ${a.msg}") failed}"
