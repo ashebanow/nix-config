@@ -23,3 +23,11 @@ _Avoid_: large runner job, heavy job
 **Runner slot**:
 The unit of local CI capacity: one concurrent job with a fixed CPU, memory and scratch-disk budget.
 _Avoid_: executor, worker
+
+**CI user**:
+The dedicated, unprivileged account that every local job runs as. A job can do anything the CI user can and nothing more; it shares nothing with the operator account that runs the host's services.
+_Avoid_: runner user, podman user (that is the operator account)
+
+**Job image**:
+The container image a CI job runs in, built from nix-config with only what that kind of job needs.
+_Avoid_: NixOS container (that means a systemd-nspawn container), runner image
