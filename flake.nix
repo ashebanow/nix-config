@@ -230,7 +230,7 @@
     # not at all, so bumping is a two-step job: run the recipe, then grep this
     # repo for the old tag and fix whatever prose still names it.
     worktrunk = {
-      url = "github:max-sixty/worktrunk/v0.83.0";
+      url = "github:max-sixty/worktrunk/v0.84.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };

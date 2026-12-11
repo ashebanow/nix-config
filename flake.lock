@@ -86,11 +86,11 @@
     },
     "crane": {
       "locked": {
-        "lastModified": 1793836618,
-        "narHash": "sha256-TREenflwEjxOSq292FYwbc3kEm7TDRtXCZRNWEdjBmg=",
+        "lastModified": 1796168165,
+        "narHash": "sha256-YWX0RjFUUEPLpV0YAtHc9YNWkcR8Y7RDJ97E5Dmo5gE=",
         "owner": "ipetkov",
         "repo": "crane",
-        "rev": "79fd63528501446749c09f08cad486a58c7d173e",
+        "rev": "5b11710bb76ad7a97764dc630775a89d34d8c019",
         "type": "github"
       },
       "original": {
@@ -542,11 +542,11 @@
     "homebrew-core": {
       "flake": false,
       "locked": {
-        "lastModified": 1797015732,
-        "narHash": "sha256-+ojw16YDnv8o6ArAep1InJjq5tsMgBaFpAubEVbMZ1Y=",
+        "lastModified": 1797018803,
+        "narHash": "sha256-dkBQbBhYUw8x8xnKd7PBhPiIdMBdL6Vm9PUniVqyq6I=",
         "owner": "homebrew",
         "repo": "homebrew-core",
-        "rev": "0fcb969ede4854514f29dab8c04bdec7729270a0",
+        "rev": "85e8661aebf688ffa42008dd79334c1eb7be834b",
         "type": "github"
       },
       "original": {
@@ -1008,11 +1008,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1794518310,
-        "narHash": "sha256-NmwbbRaUf/AoY+NoJimXOdjlbkwl6+aDbe8nodaaZzY=",
+        "lastModified": 1796353221,
+        "narHash": "sha256-tKpgnniZzHs0eu/1P+dvZ2admRcLS/nXtul1D0QUlgg=",
         "owner": "oxalica",
         "repo": "rust-overlay",
-        "rev": "8bbfc858c7b85f5e6ed6d6cc201ffcee1bb08a9b",
+        "rev": "1928353e39033deab9c4e158c48ece41258878ce",
         "type": "github"
       },
       "original": {
@@ -1127,16 +1127,16 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1795271360,
-        "narHash": "sha256-yAdnbLzbNtWvDbEK4vKSutKxO8fGXlShjaHleFtkzTg=",
+        "lastModified": 1796697212,
+        "narHash": "sha256-0Mc6Mq7hGDqUYnZvYoVS6zt/Zv7q4F6CE+B9AosPuL4=",
         "owner": "max-sixty",
         "repo": "worktrunk",
-        "rev": "da19a7ac8fc58b33e49ae840e5bb24f4de0661cc",
+        "rev": "b2768bdda533a4c8ceeb5c57af53dcbc723e8cba",
         "type": "github"
       },
       "original": {
         "owner": "max-sixty",
-        "ref": "v0.83.0",
+        "ref": "v0.84.0",
         "repo": "worktrunk",
         "type": "github"
       }
