@@ -31,3 +31,11 @@ _Avoid_: runner user, podman user (that is the operator account)
 **Job image**:
 The container image a CI job runs in, built from nix-config with only what that kind of job needs.
 _Avoid_: NixOS container (that means a systemd-nspawn container), runner image
+
+**GitHub bridge**:
+The service that keeps Forgejo in step with GitHub: it syncs the mirrors, starts PR runs and reports results back to GitHub as commit statuses. Nothing on GitHub calls into it; it only reaches out.
+_Avoid_: poller (that is how it works, not what it is), webhook relay, sync service
+
+**PR run**:
+A CI run started for one head commit of a same-repo pull request, testing what the PR would produce if merged. A new head commit means a new PR run.
+_Avoid_: PR build, pull_request run (Forgejo never sees GitHub's PR events)
