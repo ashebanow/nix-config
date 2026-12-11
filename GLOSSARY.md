@@ -1,0 +1,41 @@
+# nix-config
+
+The NixOS and nix-darwin configuration for ashebanow's servers and desktops, and the services they run.
+
+## CI
+
+**Control plane**:
+The service that receives CI triggers, queues jobs and hands them to runners. For our CI this is Forgejo on calamansi, not GitHub.
+_Avoid_: CI server, orchestrator
+
+**Local runner**:
+A runner slot on our own hardware (calamansi, later lumquat), under hard resource limits. Jobs always go to a local runner first.
+_Avoid_: self-hosted runner (that means GitHub's runner product), home runner
+
+**Overflow**:
+Sending a job to rented capacity *because every local runner is busy*. It is about load, not outages.
+_Avoid_: failover, fallback, burst
+
+**Big-iron job**:
+A job that explicitly asks for more than a local runner slot provides (8, 16 or 32 vCPU), so it always runs on rented capacity.
+_Avoid_: large runner job, heavy job
+
+**Runner slot**:
+The unit of local CI capacity: one concurrent job with a fixed CPU, memory and scratch-disk budget.
+_Avoid_: executor, worker
+
+**CI user**:
+The dedicated, unprivileged account that every local job runs as. A job can do anything the CI user can and nothing more; it shares nothing with the operator account that runs the host's services.
+_Avoid_: runner user, podman user (that is the operator account)
+
+**Job image**:
+The container image a CI job runs in, built from nix-config with only what that kind of job needs.
+_Avoid_: NixOS container (that means a systemd-nspawn container), runner image
+
+**GitHub bridge**:
+The service that keeps Forgejo in step with GitHub: it syncs the mirrors, starts PR runs and reports results back to GitHub as commit statuses. Nothing on GitHub calls into it; it only reaches out.
+_Avoid_: poller (that is how it works, not what it is), webhook relay, sync service
+
+**PR run**:
+A CI run started for one head commit of a same-repo pull request, testing what the PR would produce if merged. A new head commit means a new PR run.
+_Avoid_: PR build, pull_request run (Forgejo never sees GitHub's PR events)
