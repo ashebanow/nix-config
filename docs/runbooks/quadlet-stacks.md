@@ -81,8 +81,8 @@ resolve DNS. Only a pod restart recreates the namespace:
 systemctl --user -M podman@ restart <stack>-pod
 ```
 
-That drops `<stack>-app` for a few seconds. A `pasta` pod (memory, openwebui)
-regains its host-interface copy; a `bridge` pod (bifrost) regains its veth.
+That drops `<stack>-app` for a few seconds. Each stack is on its own bridge
+network (`<stack>-internal`, BOX-440), so the pod regains its veth.
 
 1. Confirm the emptiness: `podman exec <stack>-ts ip -o addr` shows only `lo`
    and `tailscale0`. (The sidecar shares the pod's netns, and it is the only

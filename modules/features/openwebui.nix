@@ -40,6 +40,15 @@ _: {
         # holds the tailnet identity; renaming it re-registers the node.
         tsStateVolume = "openwebui_ts-state";
         serveTarget = "http://localhost:8080";
+        # Its own bridge, not podman's default `pasta` (BOX-440), for the reason
+        # in memory.nix: pasta ties the pod's uplink to the host's physical
+        # link. Deliberately a *dedicated* bridge rather than sharing
+        # `llm-internal`, so this pod is not on the same L2 as the model
+        # containers and cannot reach `qwen-35b-a3b` directly, bypassing the
+        # gateway. MagicDNS stays on (the helper's default `tsAcceptDns`),
+        # because this stack *does* need it: it reaches the gateway by name at
+        # `gatewayHost`, unlike bifrost which must keep aardvark's resolver.
+        network = "openwebui-internal";
         # Open WebUI's unauthenticated health endpoint: {"status":true}.
         probe = {
           path = "/health";

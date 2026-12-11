@@ -54,6 +54,22 @@
 #                  reads a secret under another name (openwebui: VK_OPENWEBUI
 #                  arrives as OPENAI_API_KEY).
 #   podConfig      extra [Pod] keys (e.g. `Network=` — a pod member cannot set its own)
+#   network        name a dedicated bridge of this stack's own (BOX-440). The
+#                  helper creates it (a system unit, as `podman-network-<name>`
+#                  in llm.nix), sets the pod's `Network=`, and makes the pod
+#                  wait for it. Without it the pod keeps podman's rootless
+#                  default, `pasta` — which *copies* the host's interface and IP
+#                  into the pod's netns instead of creating a veth, tying the
+#                  pod's uplink to the host's physical link. A host flap then
+#                  empties the netns (the 2026-12-11 memory outage, BOX-439).
+#                  A bridge gives the pod its own veth, independent of the
+#                  host's link state, and its own address instead of sharing
+#                  the host's.
+#
+#                  Deliberately does NOT imply `tsAcceptDns = false`: unlike
+#                  bifrost, which must keep podman's resolver for `aardvark`,
+#                  a stack on its own bridge can still keep MagicDNS, because
+#                  nothing on that bridge needs resolving by name.
 #   podUnitConfig  extra [Unit] keys for the pod unit
 #   podServiceConfig  extra [Service] keys for the pod unit (e.g. a bounded
 #                  ExecStartPre waiting for something the pod's Network= needs)
@@ -100,6 +116,7 @@
   serveTarget,
   app,
   podConfig ? { },
+  network ? null,
   podUnitConfig ? { },
   podServiceConfig ? { },
   podRetry ? false,
@@ -131,6 +148,58 @@ let
 
   secretsUnit = "${name}-secrets";
   secretsDir = "/run/${secretsUnit}";
+
+  # ── Dedicated bridge (BOX-440) ───────────────────────────────────
+  #
+  # Same shape as `podman-network-llm-internal` (modules/features/llm.nix): a
+  # oneshot *system* unit, running as the stack owner, that creates the network.
+  # It has to be a system unit rather than a quadlet `.network`: the pod is a
+  # user-manager unit and a system unit cannot order against one, so the pod
+  # waits for existence instead (see waitForNetwork below).
+  #
+  # The `exists ||` guard makes re-running free, and `restartTriggers` on the
+  # podman package is deliberate: the network was created by the runtime the
+  # switch may have just replaced.
+  networkUnit = lib.optionalAttrs (network != null) {
+    "podman-network-${network}" = {
+      description = "Create the ${network} podman network";
+      after = [
+        "network-online.target"
+        "linger-users.service"
+      ];
+      wants = [ "network-online.target" ];
+      wantedBy = [ "multi-user.target" ];
+      restartTriggers = [ podman ];
+      # `podman` is `config.virtualisation.podman.package`, not `pkgs.podman`:
+      # the NixOS podman module wraps podman with /run/wrappers/bin in PATH so
+      # rootless podman finds the setuid newuidmap/newgidmap helpers.
+      path = [ podman ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = "yes";
+        User = user;
+        Environment = [ "HOME=/home/${user}" ];
+      };
+      script = ''
+        export XDG_RUNTIME_DIR="/run/user/${toString uid}"
+        podman network exists ${network} ||
+          podman network create ${network}
+      '';
+    };
+  };
+
+  # The pod cannot order against the system unit that makes its bridge, so it
+  # waits (bounded) instead, and the log says why it gave up.
+  waitForNetwork = lib.optionalString (network != null) (
+    pkgs.writeShellScript "${name}-wait-for-${network}" ''
+      for _ in $(${pkgs.coreutils}/bin/seq 120); do
+        ${podman}/bin/podman network exists ${network} && exit 0
+        ${pkgs.coreutils}/bin/sleep 1
+      done
+      echo "ERROR: podman network ${network} not present after 120s; check podman-network-${network}.service" >&2
+      exit 1
+    ''
+  );
   # The hosts `bws` talks to: the token exchange, then the secrets API.
   bwsDnsWait = import ./wait-for-dns.nix {
     inherit pkgs;
@@ -531,8 +600,9 @@ in
   # `uid` and `userSystemctl` are for callers that need to address the same
   # user manager; `config` is the fragment to merge.
   inherit uid userSystemctl;
-  config = {
-    assertions = [
+  config = lib.mkMerge [
+    {
+      assertions = [
       {
         assertion = uid != null;
         message = "quadlet stack ${name}: users.users.${user}.uid must be pinned (rootless quadlet units are addressed by uid)";
@@ -561,20 +631,29 @@ in
     my.observability.textfileChecks.${probeName} = probeCheck;
     my.observability.textfileChecks.${uplinkName} = uplinkCheck;
 
+    # The stack's own bridge, when it asked for one (BOX-440).
     virtualisation.quadlet = {
       enable = true;
 
       pods.${name} = {
         inherit uid;
-        podConfig = {
-          PodName = name;
-        }
-        // podConfig;
-        unitConfig = lib.optionalAttrs podRetry noStartLimit // podUnitConfig;
+        podConfig =
+          {
+            PodName = name;
+          }
+          // lib.optionalAttrs (network != null) { Network = network; }
+          // podConfig;
+        # A pod on a network that may be late (a bridge made by a system unit
+        # that a switch can race) retries rather than landing in `failed`.
+        unitConfig = lib.optionalAttrs (podRetry || network != null) noStartLimit // podUnitConfig;
         serviceConfig =
-          lib.optionalAttrs podRetry {
+          lib.optionalAttrs (podRetry || network != null) {
             Restart = "on-failure";
             RestartSec = "10s";
+          }
+          // lib.optionalAttrs (network != null) {
+            ExecStartPre = [ waitForNetwork ];
+            TimeoutStartSec = 180;
           }
           // podServiceConfig;
       };
@@ -679,5 +758,9 @@ in
         ExecStartPost = "-${bouncePod}";
       };
     };
-  };
+    }
+    # Its own list element, so `systemd.services` here and the secrets unit
+    # above merge as two module definitions instead of contending.
+    (lib.mkIf (network != null) { systemd.services = networkUnit; })
+  ];
 }
