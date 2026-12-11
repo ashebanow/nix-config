@@ -52,6 +52,10 @@ _Avoid_: binary cache (that also means cache.nixos.org), Cachix (that is the pub
 Reusable layers from earlier container image builds, kept so a later build of the same image can skip the steps that did not change. Only trusted runs on our own hardware may add to it; every other run only reads.
 _Avoid_: layer cache (ambiguous between one runner slot's local layers and the shared copy), registry cache
 
+**Job secret**:
+A credential a CI job reads at run time, declared per repo and delivered by Forgejo. It only ever reaches local runners, and only default-branch runs use it.
+_Avoid_: CI secret, runner credential (that is a runner's own registration)
+
 ## Hosts
 
 **Public cache**:
