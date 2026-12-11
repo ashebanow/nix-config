@@ -314,23 +314,25 @@ let
         else
           hasLine "Network=${s.network}" pod.text
       ) "${s.name}: the pod must join its own bridge ${toString (s.network or "<unset>")}")
+      (mustHave
+        (
+          if (s.network or null) == null then
+            true
+          else
+            let
+              netUnit = cfg.systemd.services."podman-network-${s.network}" or null;
+            in
+            netUnit != null
+            && has "podman network create ${s.network}" netUnit.script
+            && netUnit.serviceConfig.User == "podman"
+        )
+        "${s.name}: a pod on its own bridge must come with a system unit that creates it as the stack owner"
+      )
       (mustHave (
         if (s.network or null) == null then
           true
         else
-          let
-            netUnit = cfg.systemd.services."podman-network-${s.network}" or null;
-          in
-          netUnit != null
-          && has "podman network create ${s.network}" netUnit.script
-          && netUnit.serviceConfig.User == "podman"
-      ) "${s.name}: a pod on its own bridge must come with a system unit that creates it as the stack owner")
-      (mustHave (
-        if (s.network or null) == null then
-          true
-        else
-          has "ExecStartPre=" pod.text
-          && has "wait-for-${s.network}" pod.text
+          has "ExecStartPre=" pod.text && has "wait-for-${s.network}" pod.text
       ) "${s.name}: the pod must wait, bounded, for its bridge before starting")
       # One pin in the helper serves every stack.
       (mustHave (hasLine "Image=docker.io/tailscale/tailscale:v1.106.4" ts.text) "${s.name}-ts must run the shared tailscale:v1.106.4 pin")
@@ -692,32 +694,27 @@ let
             check != null && check.user != "root" && check.unreadableAs == null
           ) "${name}: the probe must not run as root")
           # The uplink check (BOX-439).
-          (mustHave (uplinkCheck != null)
-            "${name}: textfile check quadlet-stack-uplink-${name} must exist"
-          )
-          (mustHave (
-            has "podman exec ${name}-ts ip -o addr" uplinkScript
-          ) "${name}: the uplink check must read the sidecar's interfaces (it shares the pod netns and has ip)")
-          (mustHave (has "quadlet_stack_uplink{stack=\"${name}\"}" uplinkScript)
-            "${name}: the uplink check must publish quadlet_stack_uplink for this stack"
-          )
+          (mustHave (uplinkCheck != null) "${name}: textfile check quadlet-stack-uplink-${name} must exist")
+          (mustHave (has "podman exec ${name}-ts ip -o addr" uplinkScript) "${name}: the uplink check must read the sidecar's interfaces (it shares the pod netns and has ip)")
+          (mustHave (has "quadlet_stack_uplink{stack=\"${name}\"}" uplinkScript) "${name}: the uplink check must publish quadlet_stack_uplink for this stack")
           (mustHave (
             has "lo " uplinkScript && has "tailscale0" uplinkScript
           ) "${name}: the uplink check must exclude lo and tailscale0 (the broken state was only those two)")
-          (mustHave (uplinkCheck != null && uplinkCheck.user != "root")
-            "${name}: the uplink check must not run as root (podman exec works as the owning user)"
-          )
-          (mustHave (uplinkCheck != null && uplinkCheck.interval == "1m")
-            "${name}: the uplink check must run every minute"
-          )
+          (mustHave (
+            uplinkCheck != null && uplinkCheck.user != "root"
+          ) "${name}: the uplink check must not run as root (podman exec works as the owning user)")
+          (mustHave (
+            uplinkCheck != null && uplinkCheck.interval == "1m"
+          ) "${name}: the uplink check must run every minute")
           (mustHave (
             has "quadlet_stack_uplink" (exprOf "QuadletStackUplinkLost")
             && has "stack=\"${name}\"" (exprOf "QuadletStackUplinkLost")
             && has "== 0" (exprOf "QuadletStackUplinkLost")
           ) "${name}: QuadletStackUplinkLost must fire when the pod netns has no uplink")
-          (mustHave (
-            has "restart ${name}-pod" ((alert "QuadletStackUplinkLost").annotations.description or "")
-          ) "${name}: QuadletStackUplinkLost must name the pod restart (a sidecar restart cannot repair the netns)")
+          (mustHave
+            (has "restart ${name}-pod" ((alert "QuadletStackUplinkLost").annotations.description or ""))
+            "${name}: QuadletStackUplinkLost must name the pod restart (a sidecar restart cannot repair the netns)"
+          )
         ];
     in
     lib.concatLists (lib.mapAttrsToList perStack probes)

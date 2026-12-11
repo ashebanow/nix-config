@@ -208,12 +208,15 @@ _: {
         in
         lib.nameValuePair "textfile-check-${name}" {
           description = "Textfile check ${name} for node_exporter";
-          path = with pkgs; [
-            sqlite
-            coreutils
-            jq
-            util-linux
-          ] ++ check.path;
+          path =
+            with pkgs;
+            [
+              sqlite
+              coreutils
+              jq
+              util-linux
+            ]
+            ++ check.path;
           serviceConfig = {
             Type = "oneshot";
             # The owning user of whatever the check reads. A check with an

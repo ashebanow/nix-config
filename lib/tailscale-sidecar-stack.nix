@@ -613,161 +613,160 @@ in
   config = lib.mkMerge [
     {
       assertions = [
-      {
-        assertion = uid != null;
-        message = "quadlet stack ${name}: users.users.${user}.uid must be pinned (rootless quadlet units are addressed by uid)";
-      }
-      {
-        assertion = builtins.elem tsAuthKeyVar secretVars;
-        message = "quadlet stack ${name}: tsAuthKeyVar ${tsAuthKeyVar} must be one of secretVars";
-      }
-      {
-        assertion = builtins.all (v: builtins.elem v secretVars) appSecrets;
-        message = "quadlet stack ${name}: app.secrets must be a subset of secretVars";
-      }
-      {
-        assertion = !(builtins.elem tsAuthKeyVar appSecrets);
-        message = "quadlet stack ${name}: the sidecar auth key ${tsAuthKeyVar} must not reach the app";
-      }
-      {
-        assertion = builtins.all (v: builtins.elem v appSecrets) (builtins.attrNames secretTargets);
-        message = "quadlet stack ${name}: app.secretTargets keys must be in app.secrets";
-      }
-    ];
+        {
+          assertion = uid != null;
+          message = "quadlet stack ${name}: users.users.${user}.uid must be pinned (rootless quadlet units are addressed by uid)";
+        }
+        {
+          assertion = builtins.elem tsAuthKeyVar secretVars;
+          message = "quadlet stack ${name}: tsAuthKeyVar ${tsAuthKeyVar} must be one of secretVars";
+        }
+        {
+          assertion = builtins.all (v: builtins.elem v secretVars) appSecrets;
+          message = "quadlet stack ${name}: app.secrets must be a subset of secretVars";
+        }
+        {
+          assertion = !(builtins.elem tsAuthKeyVar appSecrets);
+          message = "quadlet stack ${name}: the sidecar auth key ${tsAuthKeyVar} must not reach the app";
+        }
+        {
+          assertion = builtins.all (v: builtins.elem v appSecrets) (builtins.attrNames secretTargets);
+          message = "quadlet stack ${name}: app.secretTargets keys must be in app.secrets";
+        }
+      ];
 
-    # After the feature's own files, so a hand-written `<name>.rules.yaml`
-    # keeps index 0 (`lumquat-bifrost.0.yaml` is bifrost's log-growth rules).
-    my.observability.rules.${name}.files = lib.mkAfter [ rulesFile ];
-    my.observability.textfileChecks.${probeName} = probeCheck;
-    my.observability.textfileChecks.${uplinkName} = uplinkCheck;
+      # After the feature's own files, so a hand-written `<name>.rules.yaml`
+      # keeps index 0 (`lumquat-bifrost.0.yaml` is bifrost's log-growth rules).
+      my.observability.rules.${name}.files = lib.mkAfter [ rulesFile ];
+      my.observability.textfileChecks.${probeName} = probeCheck;
+      my.observability.textfileChecks.${uplinkName} = uplinkCheck;
 
-    # The stack's own bridge, when it asked for one (BOX-440).
-    virtualisation.quadlet = {
-      enable = true;
+      # The stack's own bridge, when it asked for one (BOX-440).
+      virtualisation.quadlet = {
+        enable = true;
 
-      pods.${name} = {
-        inherit uid;
-        podConfig =
-          {
+        pods.${name} = {
+          inherit uid;
+          podConfig = {
             PodName = name;
           }
           // lib.optionalAttrs (network != null) { Network = network; }
           // podConfig;
-        # A pod on a network that may be late (a bridge made by a system unit
-        # that a switch can race) retries rather than landing in `failed`.
-        unitConfig = lib.optionalAttrs (podRetry || network != null) noStartLimit // podUnitConfig;
-        serviceConfig =
-          lib.optionalAttrs (podRetry || network != null) {
-            Restart = "on-failure";
-            RestartSec = "10s";
+          # A pod on a network that may be late (a bridge made by a system unit
+          # that a switch can race) retries rather than landing in `failed`.
+          unitConfig = lib.optionalAttrs (podRetry || network != null) noStartLimit // podUnitConfig;
+          serviceConfig =
+            lib.optionalAttrs (podRetry || network != null) {
+              Restart = "on-failure";
+              RestartSec = "10s";
+            }
+            // lib.optionalAttrs (network != null) {
+              ExecStartPre = [ waitForNetwork ];
+              TimeoutStartSec = 180;
+            }
+            // podServiceConfig;
+        };
+
+        builds = lib.mapAttrs (_: buildConfig: { inherit uid buildConfig; }) builds;
+
+        containers."${name}-ts" = lib.mkMerge [
+          commonContainer
+          {
+            inherit uid;
+            containerConfig = {
+              Image = tailscaleImage;
+              ContainerName = "${name}-ts";
+              Pod = podUnit.ref;
+              Volume = [
+                "${tsStateVolume}:/var/lib/tailscale"
+                "${tsStart}:/ts-start.sh:ro"
+              ];
+              AddCapability = [
+                "NET_ADMIN"
+                "NET_RAW"
+              ];
+              AddDevice = "/dev/net/tun";
+              Secret = [ (secretLine tsAuthKeyVar tsAuthKeyVar) ];
+              Exec = "/bin/sh /ts-start.sh";
+            };
           }
-          // lib.optionalAttrs (network != null) {
-            ExecStartPre = [ waitForNetwork ];
-            TimeoutStartSec = 180;
-          }
-          // podServiceConfig;
-      };
-
-      builds = lib.mapAttrs (_: buildConfig: { inherit uid buildConfig; }) builds;
-
-      containers."${name}-ts" = lib.mkMerge [
-        commonContainer
-        {
-          inherit uid;
-          containerConfig = {
-            Image = tailscaleImage;
-            ContainerName = "${name}-ts";
-            Pod = podUnit.ref;
-            Volume = [
-              "${tsStateVolume}:/var/lib/tailscale"
-              "${tsStart}:/ts-start.sh:ro"
-            ];
-            AddCapability = [
-              "NET_ADMIN"
-              "NET_RAW"
-            ];
-            AddDevice = "/dev/net/tun";
-            Secret = [ (secretLine tsAuthKeyVar tsAuthKeyVar) ];
-            Exec = "/bin/sh /ts-start.sh";
-          };
-        }
-      ];
-
-      containers."${name}-app" = lib.mkMerge [
-        commonContainer
-        {
-          inherit uid;
-          # Ordered after the sidecar so it is up first; deliberately not
-          # `Requires=`, which would restart the app whenever the sidecar restarts.
-          unitConfig = {
-            After = [ "${name}-ts.service" ];
-            Wants = [ "${name}-ts.service" ];
-          };
-          containerConfig = {
-            ContainerName = "${name}-app";
-            Pod = podUnit.ref;
-            Secret = map (v: secretLine v (secretTargets.${v} or v)) appSecrets;
-          };
-        }
-        (builtins.removeAttrs app [
-          "secrets"
-          "secretTargets"
-        ])
-      ];
-    };
-
-    # A *system* unit run as the rootless user, so the secrets and their backing
-    # files are theirs. The BWS token is root-only, so it arrives as a credential,
-    # which the system manager (root) reads before dropping to `User=`.
-    systemd.services.${secretsUnit} = {
-      description = "Resolve ${scope} secrets from BWS into podman secrets (tmpfs shell driver) for the ${name} stack";
-      wantedBy = [ "multi-user.target" ];
-      # The user's runtime directory (XDG_RUNTIME_DIR) is podman's runroot.
-      wants = [
-        "network-online.target"
-        "user@${toString uid}.service"
-      ];
-      after = [
-        "network-online.target"
-        "user@${toString uid}.service"
-      ];
-      restartTriggers = [ "${../secretspec.toml}" ];
-      # A switch restarts this unit in its start phase rather than stopping it
-      # up front, and the runtime directory survives the restart. Together they
-      # keep the marker and the backing files in place while the switch
-      # restarts changed containers, which run before system units are started.
-      # The directory is tmpfs, so a reboot still clears it.
-      stopIfChanged = false;
-      path = [
-        pkgs.secretspec
-        pkgs.bws
-        pkgs.coreutils
-      ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        # A boot-time BWS fetch can lose a race with DNS; the containers are
-        # waiting on the marker, so retry rather than leave them waiting.
-        Restart = "on-failure";
-        # A switch that restarts the network stack races this unit's restart;
-        # the retry above recovers, but too late for switch-to-configuration,
-        # which reports the failed job (lib/wait-for-dns.nix).
-        ExecStartPre = "${bwsDnsWait}";
-        RestartSec = "30s";
-        User = user;
-        Environment = [
-          "SECRETSPEC_FILE=${cfg.secretspecManifest}"
-          "SECRETSPEC_PROVIDER=bws-service"
-          "XDG_RUNTIME_DIR=/run/user/${toString uid}"
         ];
-        LoadCredential = [ "access_token:${cfg.bwsAccessTokenFile}" ];
-        RuntimeDirectory = secretsUnit;
-        RuntimeDirectoryMode = "0700";
-        RuntimeDirectoryPreserve = true;
-        ExecStart = "${pkgs.secretspec}/bin/secretspec run -P production -S ${scope} -- ${createSecrets}";
-        ExecStartPost = "-${bouncePod}";
+
+        containers."${name}-app" = lib.mkMerge [
+          commonContainer
+          {
+            inherit uid;
+            # Ordered after the sidecar so it is up first; deliberately not
+            # `Requires=`, which would restart the app whenever the sidecar restarts.
+            unitConfig = {
+              After = [ "${name}-ts.service" ];
+              Wants = [ "${name}-ts.service" ];
+            };
+            containerConfig = {
+              ContainerName = "${name}-app";
+              Pod = podUnit.ref;
+              Secret = map (v: secretLine v (secretTargets.${v} or v)) appSecrets;
+            };
+          }
+          (builtins.removeAttrs app [
+            "secrets"
+            "secretTargets"
+          ])
+        ];
       };
-    };
+
+      # A *system* unit run as the rootless user, so the secrets and their backing
+      # files are theirs. The BWS token is root-only, so it arrives as a credential,
+      # which the system manager (root) reads before dropping to `User=`.
+      systemd.services.${secretsUnit} = {
+        description = "Resolve ${scope} secrets from BWS into podman secrets (tmpfs shell driver) for the ${name} stack";
+        wantedBy = [ "multi-user.target" ];
+        # The user's runtime directory (XDG_RUNTIME_DIR) is podman's runroot.
+        wants = [
+          "network-online.target"
+          "user@${toString uid}.service"
+        ];
+        after = [
+          "network-online.target"
+          "user@${toString uid}.service"
+        ];
+        restartTriggers = [ "${../secretspec.toml}" ];
+        # A switch restarts this unit in its start phase rather than stopping it
+        # up front, and the runtime directory survives the restart. Together they
+        # keep the marker and the backing files in place while the switch
+        # restarts changed containers, which run before system units are started.
+        # The directory is tmpfs, so a reboot still clears it.
+        stopIfChanged = false;
+        path = [
+          pkgs.secretspec
+          pkgs.bws
+          pkgs.coreutils
+        ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          # A boot-time BWS fetch can lose a race with DNS; the containers are
+          # waiting on the marker, so retry rather than leave them waiting.
+          Restart = "on-failure";
+          # A switch that restarts the network stack races this unit's restart;
+          # the retry above recovers, but too late for switch-to-configuration,
+          # which reports the failed job (lib/wait-for-dns.nix).
+          ExecStartPre = "${bwsDnsWait}";
+          RestartSec = "30s";
+          User = user;
+          Environment = [
+            "SECRETSPEC_FILE=${cfg.secretspecManifest}"
+            "SECRETSPEC_PROVIDER=bws-service"
+            "XDG_RUNTIME_DIR=/run/user/${toString uid}"
+          ];
+          LoadCredential = [ "access_token:${cfg.bwsAccessTokenFile}" ];
+          RuntimeDirectory = secretsUnit;
+          RuntimeDirectoryMode = "0700";
+          RuntimeDirectoryPreserve = true;
+          ExecStart = "${pkgs.secretspec}/bin/secretspec run -P production -S ${scope} -- ${createSecrets}";
+          ExecStartPost = "-${bouncePod}";
+        };
+      };
     }
     # Its own list element, so `systemd.services` here and the secrets unit
     # above merge as two module definitions instead of contending.
