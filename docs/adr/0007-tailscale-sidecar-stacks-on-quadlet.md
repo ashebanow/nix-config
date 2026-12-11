@@ -165,8 +165,25 @@ stop and start `bifrost-app` through the user manager instead. A new stack exten
 `userSystemctl`, a script that runs `systemctl --user` for the stack owner from any system unit (as
 root through `runuser`, as the owner directly); it replaces the `XDG_RUNTIME_DIR=/run/user/<uid>`
 idiom that the health check and the vacuum each carried. Pod retry is opt-in (`podRetry`; no
-start-limit window, `Restart=on-failure`, `RestartSec=10s`): bifrost's pod, which waits for a
-bridge that may be late, uses it, while memory's and Open WebUI's pods keep quadlet-nix's defaults.
+start-limit window, `Restart=on-failure`, `RestartSec=10s`): a pod that waits for a bridge that may
+be late uses it. Since BOX-440 that includes any pod on its own network (`network`), which the
+helper also treats as a reason to retry.
+
+**Network mode (BOX-440).** memory and Open WebUI originally kept podman's rootless default,
+`pasta`, which *copies* the host's interface and IP into the pod's netns rather than creating a
+veth. That tied their uplinks to the host's physical link: on 2026-12-11 a host-side `eno1` flap
+emptied memory's netns (only `lo` and `tailscale0` remained), tailscaled paused itself, and the
+stack was dark for 3.5 hours while all three containers still reported `active (running)`
+(BOX-439). Both now declare a dedicated bridge (`network = "<name>-internal"`), which the helper
+creates with a system unit following `podman-network-llm-internal`'s shape, and the pod waits for
+it, bounded. The wait *also creates* the network when it is missing: a network's system unit is
+`WantedBy=multi-user.target`, which only acts at boot, so on the first switch that adds a network
+nothing starts the unit (the target is already active) and a wait-only pre-start spins to its
+timeout with the pod stuck in `start-pre`. That is what the first BOX-440 deploy did. A stack on
+its own bridge still keeps MagicDNS (`tsAcceptDns` defaults true): unlike
+bifrost, which must preserve aardvark for `qwen-35b-a3b`, nothing on these bridges needs resolving
+by name. The bridges are deliberately per stack rather than shared, so Open WebUI is not on the
+same L2 as the model containers and cannot reach `qwen-35b-a3b` past the gateway.
 
 ## Consequences
 

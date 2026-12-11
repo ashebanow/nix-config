@@ -39,6 +39,9 @@ let
     {
       name = "memory";
       tsKey = "MEMORY_TS_AUTHKEY";
+      # Its own bridge (BOX-440), so the pod waits on a network a system unit
+      # makes and a failed start retries.
+      network = "memory-internal";
       secrets = [
         "MEMORY_TS_AUTHKEY"
         "MNEMOSYNE_MCP_TOKEN"
@@ -68,6 +71,8 @@ let
     {
       name = "openwebui";
       tsKey = "OPENWEBUI_TS_AUTHKEY";
+      # Its own bridge (BOX-440).
+      network = "openwebui-internal";
       secrets = [
         "OPENWEBUI_TS_AUTHKEY"
         "VK_OPENWEBUI"
@@ -280,21 +285,55 @@ let
         hasLine "TimeoutStartSec=300" ts.text && hasLine "TimeoutStartSec=300" app.text
       ) "containers must set an explicit TimeoutStartSec above the 120s secrets wait")
       (mustHave (hasLine "StartLimitIntervalSec=0" ts.text) "a stack waiting on late secrets must keep retrying, not hit the start limit")
-      # Pod retry is opt-in: only a pod that waits on something retries (no
-      # start-limit window, 10 s). The others keep quadlet-nix's own pod
+      # Pod retry is opt-in: a pod that waits on something retries (no
+      # start-limit window, 10 s) — either because the stack asked (`podRetry`)
+      # or because it is on its own bridge, which a system unit creates and a
+      # switch can race (BOX-440). The others keep quadlet-nix's own pod
       # defaults (RestartSec=5, a 600 s start-limit window), unchanged.
       (mustHave
         (
-          if s.podRetry or false then
+          if (s.podRetry or false) || (s.network or null) != null then
             hasLine "RestartSec=10s" pod.text && hasLine "StartLimitIntervalSec=0" pod.text
           else
             hasLine "RestartSec=5" pod.text && hasLine "StartLimitIntervalSec=600" pod.text
         )
         "${s.name}: the pod's retry policy must be ${
-          if s.podRetry or false then "the opt-in one" else "quadlet-nix's default"
+          if (s.podRetry or false) || (s.network or null) != null then
+            "the opt-in one"
+          else
+            "quadlet-nix's default"
         }"
       )
       (mustHave (!(has ":latest" ts.text)) "the sidecar image must be pinned, not :latest")
+      # The dedicated bridge (BOX-440). Off pasta, the pod has its own veth
+      # instead of a copy of the host's interface, so a host link flap cannot
+      # empty its netns.
+      (mustHave (
+        if (s.network or null) == null then
+          !(hasLine "Network=" pod.text)
+        else
+          hasLine "Network=${s.network}" pod.text
+      ) "${s.name}: the pod must join its own bridge ${toString (s.network or "<unset>")}")
+      (mustHave
+        (
+          if (s.network or null) == null then
+            true
+          else
+            let
+              netUnit = cfg.systemd.services."podman-network-${s.network}" or null;
+            in
+            netUnit != null
+            && has "podman network create ${s.network}" netUnit.script
+            && netUnit.serviceConfig.User == "podman"
+        )
+        "${s.name}: a pod on its own bridge must come with a system unit that creates it as the stack owner"
+      )
+      (mustHave (
+        if (s.network or null) == null then
+          true
+        else
+          has "ExecStartPre=" pod.text && has "wait-for-${s.network}" pod.text
+      ) "${s.name}: the pod must wait, bounded, for its bridge before starting")
       # One pin in the helper serves every stack.
       (mustHave (hasLine "Image=docker.io/tailscale/tailscale:v1.106.4" ts.text) "${s.name}-ts must run the shared tailscale:v1.106.4 pin")
       # The old compose unit and its symlinks are gone.

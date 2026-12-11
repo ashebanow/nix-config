@@ -38,6 +38,14 @@ _: {
         # It holds the tailnet identity; renaming it re-registers the node.
         tsStateVolume = "memory_ts-state";
         serveTarget = "http://localhost:8000";
+        # Its own bridge, not podman's default `pasta` (BOX-440). pasta copies
+        # the host's `eno1` and IP into the pod's netns, so the pod's uplink is
+        # the host's physical link: when that flapped on 2026-12-11 the netns
+        # was left with only lo and tailscale0 and the stack went dark for 3.5
+        # hours (BOX-439). A bridge gives the pod its own veth and its own
+        # address. MagicDNS is unaffected — nothing on this bridge needs
+        # resolving by name — so `tsAcceptDns` keeps the helper's default.
+        network = "memory-internal";
         # Mnemosyne's MCP server refuses an unauthenticated request with its own
         # 401 ("missing bearer token"), which proves the request reached the
         # app; serve answers 502 when it cannot. No token, so the probe holds
