@@ -1,0 +1,25 @@
+# nix-config
+
+The NixOS and nix-darwin configuration for ashebanow's servers and desktops, and the services they run.
+
+## CI
+
+**Control plane**:
+The service that receives CI triggers, queues jobs and hands them to runners. For our CI this is Forgejo on calamansi, not GitHub.
+_Avoid_: CI server, orchestrator
+
+**Local runner**:
+A runner slot on our own hardware (calamansi, later lumquat), under hard resource limits. Jobs always go to a local runner first.
+_Avoid_: self-hosted runner (that means GitHub's runner product), home runner
+
+**Overflow**:
+Sending a job to rented capacity *because every local runner is busy*. It is about load, not outages.
+_Avoid_: failover, fallback, burst
+
+**Big-iron job**:
+A job that explicitly asks for more than a local runner slot provides (8, 16 or 32 vCPU), so it always runs on rented capacity.
+_Avoid_: large runner job, heavy job
+
+**Runner slot**:
+The unit of local CI capacity: one concurrent job with a fixed CPU, memory and scratch-disk budget.
+_Avoid_: executor, worker
