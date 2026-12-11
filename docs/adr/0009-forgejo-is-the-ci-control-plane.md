@@ -19,7 +19,7 @@ A GitHub self-hosted runner still takes every job from GitHub's Actions service:
 ## Consequences
 
 - **Workflow compatibility:** Forgejo Actions is not designed to be GitHub-Actions-compatible, so workflows need checking and sometimes adapting.
-- **PR events:** GitHub PRs create no PR events in Forgejo. CI runs on branch pushes, and statuses attach to the commit.
-- **Reporting back:** results reach GitHub only through our own commit-status step. Required checks depend on it.
+- **PR events:** GitHub PRs create no PR events in Forgejo. The GitHub bridge polls GitHub and dispatches a PR run for each new head commit of a same-repo PR. The run tests the PR's merge commit, and its status goes on the head commit (BOX-434).
+- **Reporting back:** results reach GitHub only as commit statuses posted by the GitHub bridge. Required checks depend on it.
 - **Rented capacity:** overflow and big-iron jobs need either autoscaled Forgejo runners on rented VMs or a dispatch back to GitHub, because SaaS runner vendors don't speak Forgejo.
 - **Stays on GitHub-hosted runners:** fork PRs and macOS.
