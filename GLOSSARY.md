@@ -56,6 +56,14 @@ _Avoid_: layer cache (ambiguous between one runner slot's local layers and the s
 A credential a CI job reads at run time, declared per repo and delivered by Forgejo. It only ever reaches local runners, and only default-branch runs use it.
 _Avoid_: CI secret, runner credential (that is a runner's own registration)
 
+**Snapshot run**:
+A CI run of a commit made from a developer's local work (uncommitted changes and unpushed commits), run in the project's scratch repo and never reported to GitHub.
+_Avoid_: pre-commit run (that means a git hook), local run (confusable with Local runner), WIP build
+
+**Scratch repo**:
+A project's private Forgejo repo that holds only the throwaway branches snapshot runs are started from. It is not a mirror, and the GitHub bridge never sees it.
+_Avoid_: fork, sandbox repo
+
 ## Hosts
 
 **Public cache**:
