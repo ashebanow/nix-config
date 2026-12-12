@@ -64,6 +64,10 @@ _Avoid_: pre-commit run (that means a git hook), local run (confusable with Loca
 A project's private Forgejo repo that holds only the throwaway branches snapshot runs are started from. It is not a mirror, and the GitHub bridge never sees it.
 _Avoid_: fork, sandbox repo
 
+**Hosted job**:
+A job that runs on GitHub's own runners by design (macOS, fork PRs, Dependabot), so the control plane never sees it. Every job runs in exactly one place: a job is either a hosted job or a Forgejo job, never both.
+_Avoid_: GitHub job, cloud job (rented capacity means Overflow)
+
 ## Hosts
 
 **Public cache**:
