@@ -133,10 +133,12 @@ _: {
         chmod g+s "$root"
 
         # Re-apply to existing content. The recursive walk is slow on a large
-        # tree, but this runs on activation, not on every boot; -h stops symlinks
-        # from being followed out of the tree.
-        ${pkgs.acl}/bin/setfacl -R -h -m "g:${rslsyncGroup}:rwx" "$root"
-        ${pkgs.acl}/bin/setfacl -R -h -d -m "g:${rslsyncGroup}:rwx" "$root"
+        # tree, but this runs on activation, not on every boot; -P (physical walk)
+        # stops symlinks from being followed out of the tree. Not -h: for
+        # setfacl that is --help, which prints usage and exits 0 without
+        # touching anything.
+        ${pkgs.acl}/bin/setfacl -R -P -m "g:${rslsyncGroup}:rwx" "$root"
+        ${pkgs.acl}/bin/setfacl -R -P -d -m "g:${rslsyncGroup}:rwx" "$root"
       '';
 
       # Replace real home directories with symlinks into the synced tree,
