@@ -8,6 +8,11 @@ straight into its own configuration. One script does it,
 disko map BOX-399; [ADR 0008](../adr/0008-disks-declared-with-disko-adopted-in-place.md)
 covers the layouts.
 
+A host that is already running on hand-written mounts must have its disks
+adopted first ([adopt-disks-into-disko.md](adopt-disks-into-disko.md)): until
+its partitions carry disko's names and its layout drops the by-uuid overrides,
+its `disko-<host>` check fails and a reinstall cannot use the layout.
+
 **A reinstall destroys every disk in the host's layout.** Read
 [what it destroys](#what-a-reinstall-destroys) first; the script makes you
 acknowledge that list before it touches anything.

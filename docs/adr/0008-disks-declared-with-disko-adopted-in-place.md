@@ -54,3 +54,6 @@ still boots after it.
 
 Every PR that changes a host's disks merges only after it has been deployed from its branch to that
 host and rebooted cleanly, so `main` never holds a disk config that has not booted on its host.
+
+The procedure is in [docs/runbooks/adopt-disks-into-disko.md](../runbooks/adopt-disks-into-disko.md)
+(BOX-451).
