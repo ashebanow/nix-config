@@ -13,11 +13,11 @@ Adoption is what makes a host reinstallable: once it is done,
 rebuild it from its layout. A host that is being installed from scratch skips
 this runbook; it gets a `disko.nix` with no overrides from the start.
 
-| Host | Disks in the layout | Encrypted | Adopted |
+| Host | Disks in the layout | Encrypted | Adoption |
 | --- | --- | --- | --- |
-| calamansi | `system` (esp, root, swap), `media` (data) | no | BOX-413, BOX-414 |
-| lumquat | `system` (esp, crypt); the Windows NVMe never | LUKS + TPM2 | BOX-415, BOX-416 |
-| yuzu | `system` (esp, root, swap); the Windows NVMe never | no | BOX-450 |
+| calamansi | `system` (esp, root, swap), `media` (data) | no | done: BOX-413, BOX-414 |
+| lumquat | `system` (esp, crypt); the Windows NVMe never | LUKS + TPM2 | done: BOX-415, BOX-416 |
+| yuzu | `system` (esp, root, swap); the Windows NVMe never | no | planned: BOX-450 |
 
 ## The one idea
 
@@ -249,12 +249,56 @@ step B: the VM's fresh disks have new UUIDs.
    `Expecting device /dev/disk/by-partlabel/disk-system-crypt` and an
    unattended unlock.
 
-8. **Merge**, then switch the host to `main`. Add the host to the table at the
-   top of this runbook. If the host is a server, it can now be reinstalled from
+8. **Merge**, then switch the host to `main`. Mark the host done in the table
+   at the top of this runbook. If the host is a server, it can now be reinstalled from
    [install-or-reinstall-a-server.md](install-or-reinstall-a-server.md).
 
 **Deploy step B only after the rename.** A host whose partitions still carry
 their old names waits at boot on by-partlabel devices that do not exist.
+
+## LUKS hosts
+
+Everything above applies; these are the additions, gathered in one place.
+lumquat is the worked example, and
+[luks-unlock-strategy.md](../luks-unlock-strategy.md) covers the unlock itself.
+
+- **Before you start:** record the mapper name and today's crypttab options,
+  and check the TPM2 token's PCRs (`cryptsetup luksDump`). A token bound to
+  PCR 5 would not survive the step B rename.
+- **Layout:** the `crypt` partition's content is `type = "luks"`, with `name`
+  set to the existing mapper, `settings.crypttabExtraOpts` copied from today's
+  crypttab (`[ "tpm2-device=auto" ]`), and `passwordFile = "/tmp/secret.key"`,
+  which only a format reads. The filesystem inside mounts from
+  `/dev/mapper/<name>`.
+- **Hardware file:** `boot.initrd.luks.devices` is deleted with the other disk
+  entries; anything that named the LUKS device reads
+  `config.boot.initrd.luks.devices.<name>.device` instead.
+- **Gate:** the `luks` file in the [gate](#the-gate) is the initrd crypttab. In
+  step A it must be identical; in step B only its `device` changes, to
+  `/dev/disk/by-partlabel/disk-system-crypt`.
+- **Backup (step B):** the LUKS header too, with `cryptsetup
+  luksHeaderBackup`, copied off the host with the GPT backup.
+- **After each reboot:** the unlock is unattended and as fast as before
+  (`journalctl -b | grep 'Cryptography Setup'`, about 1 s on lumquat); after
+  step B it reads `Expecting device /dev/disk/by-partlabel/disk-system-crypt`.
+  Run `checkLuksTpm2` as for the missing-drive warning; it should print
+  nothing.
+- **Install test:** its VM has no TPM, so the layout strips `tpm2-device=auto`
+  in `disko.tests` and types the passphrase by OCR.
+- **Fallback:** if a boot stops at the passphrase prompt, type it at the
+  console (`<host>-luks-passphrase` in BWS), roll back, and count the step as
+  failed.
+
+## Merge checklist (each PR)
+
+- [ ] Full system builds on a Linux host
+- [ ] The step's gate passes, and its diff is in the PR
+- [ ] The missing-drive warning prints nothing (step A)
+- [ ] The `disko-<host>` install test passes, its result line in the PR (step B)
+- [ ] Deployed from the branch and rebooted, with the operator present
+- [ ] Same mounts as before, compared by UUID; `systemctl --failed` empty
+- [ ] LUKS hosts: unlocked unattended
+- [ ] Merged (squash, `refactor:` title); the host switched to `main`
 
 ## The gate
 
@@ -277,7 +321,8 @@ out=$(mktemp -d)
 gate "git+file://$PWD?ref=main" <host> "$out/main"
 gate . <host> "$out/branch"
 diff -ru "$out/main" "$out/branch"
-for h in calamansi lumquat yuzu; do   # every other host: unchanged
+for h in $(nix eval --json .#nixosConfigurations --apply builtins.attrNames | jq -r '.[]'); do
+  # every host but <host>: the two drvPaths must match
   for r in "git+file://$PWD?ref=main" .; do
     nix eval --raw "$r#nixosConfigurations.$h.config.system.build.toplevel.drvPath"; echo
   done
