@@ -51,3 +51,7 @@ _Avoid_: binary cache (that also means cache.nixos.org), Cachix (a product we ch
 **Build cache**:
 Reusable layers from earlier container image builds, kept so a later build of the same image can skip the steps that did not change. Only trusted runs on our own hardware may add to it; every other run only reads.
 _Avoid_: layer cache (ambiguous between one runner slot's local layers and the shared copy), registry cache
+
+**Canary run**:
+A scheduled CI run that tests a repo against freshly updated inputs without committing them, to find upstream breakage before an update lands. It is never a required check and never adds to the Nix cache.
+_Avoid_: nightly build, scheduled run (that also covers runs against the pinned inputs)
