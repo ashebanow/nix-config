@@ -43,3 +43,11 @@ _Avoid_: PR build, pull_request run (Forgejo never sees GitHub's PR events)
 **On-demand run**:
 A CI run a person starts by hand for a branch's current commit on GitHub, rather than one started by a push, a schedule or the GitHub bridge. On a branch with an open PR, it is a PR run.
 _Avoid_: manual build, re-run (that means repeating a specific run)
+
+**Snapshot run**:
+A CI run of a commit made from a developer's local work (uncommitted changes and unpushed commits), run in the project's scratch repo and never reported to GitHub.
+_Avoid_: pre-commit run (that means a git hook), local run (confusable with Local runner), WIP build
+
+**Scratch repo**:
+A project's private Forgejo repo that holds only the throwaway branches snapshot runs are started from. It is not a mirror, and the GitHub bridge never sees it.
+_Avoid_: fork, sandbox repo
