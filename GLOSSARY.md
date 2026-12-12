@@ -68,6 +68,10 @@ _Avoid_: fork, sandbox repo
 A job that runs on GitHub's own runners by design (macOS, fork PRs, Dependabot), so the control plane never sees it. Every job runs in exactly one place: a job is either a hosted job or a Forgejo job, never both.
 _Avoid_: GitHub job, cloud job (rented capacity means Overflow)
 
+**Canary run**:
+A scheduled CI run that tests a repo against freshly updated inputs without committing them, to find upstream breakage before an update lands. It is never a required check and never adds to the Nix cache.
+_Avoid_: nightly build, scheduled run (that also covers runs against the pinned inputs)
+
 ## Hosts
 
 **Public cache**:
