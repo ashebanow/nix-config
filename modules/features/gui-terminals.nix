@@ -16,7 +16,6 @@ _: {
           # build under the plain `ghostty` attribute.
           (if stdenv.hostPlatform.isDarwin then ghostty-bin else ghostty)
           herdr
-          warp-terminal
           tmux
           zmx
         ];
