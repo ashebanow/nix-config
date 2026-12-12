@@ -43,3 +43,11 @@ _Avoid_: PR build, pull_request run (Forgejo never sees GitHub's PR events)
 **On-demand run**:
 A CI run a person starts by hand for a branch's current commit on GitHub, rather than one started by a push, a schedule or the GitHub bridge. On a branch with an open PR, it is a PR run.
 _Avoid_: manual build, re-run (that means repeating a specific run)
+
+**Nix cache**:
+Our own store of Nix build outputs that jobs fetch from before building, so a result one run built is not built again. Only trusted runs on our own hardware may add to it; every other run only reads.
+_Avoid_: binary cache (that also means cache.nixos.org), Cachix (a product we chose not to use), substituter (that is the client setting)
+
+**Build cache**:
+Reusable layers from earlier container image builds, kept so a later build of the same image can skip the steps that did not change. Only trusted runs on our own hardware may add to it; every other run only reads.
+_Avoid_: layer cache (ambiguous between one runner slot's local layers and the shared copy), registry cache
