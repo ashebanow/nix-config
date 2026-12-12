@@ -43,3 +43,8 @@ _Avoid_: PR build, pull_request run (Forgejo never sees GitHub's PR events)
 **On-demand run**:
 A CI run a person starts by hand for a branch's current commit on GitHub, rather than one started by a push, a schedule or the GitHub bridge. On a branch with an open PR, it is a PR run.
 _Avoid_: manual build, re-run (that means repeating a specific run)
+
+
+**Hosted job**:
+A job that runs on GitHub's own runners by design (macOS, fork PRs, Dependabot), so the control plane never sees it. Every job runs in exactly one place: a job is either a hosted job or a Forgejo job, never both.
+_Avoid_: GitHub job, cloud job (rented capacity means Overflow)
