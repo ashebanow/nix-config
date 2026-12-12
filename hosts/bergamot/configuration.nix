@@ -51,7 +51,7 @@
     # for them, or the real build doesn't work on real hardware.
     # antigravity-cli/cmux moved to cli-ai-tools.nix (they're CLI tools
     # despite the "-cli" cask naming); discord/ghostty/google-chrome/
-    # kitty/pinta/signal/slack/visual-studio-code/vlc/warp/zed all
+    # kitty/pinta/signal/slack/visual-studio-code/vlc/zed all
     # moved to gui-* modules.
     casks = [
       "1password" # must live in /Applications for browser and CLI integration

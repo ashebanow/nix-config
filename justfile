@@ -290,10 +290,9 @@ bootstrap-bws HOST="lumquat":
 #
 #     just secrets-check "BOX-184: verify new declaration"
 #
-# Humans can omit it, but the recipe can't leave it empty: secretspec's agent
-# detection also matches TERM_PROGRAM=WarpTerminal, so a hand-typed run from Warp
-# is refused without a reason. The default marks the run as a manual operator
-# check; agents must still pass their own.
+# Humans can omit it, but the recipe can't leave it empty: secretspec refuses
+# an empty reason whenever its agent detection fires. The default marks the run
+# as a manual operator check; agents must still pass their own.
 
 # Verify every secret in the manifest resolves against BWS. All secrets live in
 # the `production` profile (the `default`/`development` profiles are

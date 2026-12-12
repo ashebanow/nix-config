@@ -1371,7 +1371,7 @@
     guiTerminals = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Enable terminal emulator GUI apps (kitty, ghostty-bin, warp-terminal).";
+      description = "Enable terminal emulator GUI apps (ghostty, herdr, tmux, zmx).";
     };
     guiCommunication = lib.mkOption {
       type = lib.types.bool;
