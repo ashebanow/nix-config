@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# cache-push.sh — push this host's locally built packages to the cattivi-public
+# Cachix cache (BOX-387, spec BOX-385).
+#
+# Usage: scripts/cache-push.sh [<host>]      (default: this machine's hostname)
+#        just cache-push [<host>]
+#
+# Meant to run at the tail of `just switch`. It never fails: every problem is a
+# warning naming the cache, and the exit status is 0, because a switch must not
+# fail because a cache is unreachable or a token is missing.
+#
+# What is pushed: the packages this repo builds from source through its own
+# overlays, which no public cache holds — rebuilding them is the cost a cache
+# exists to remove. Today that is:
+#
+#   immurok    lib/overlays/immurok.nix — a ~200-crate Rust workspace + C PAM module
+#   worktrunk  lib/overlays/worktrunk.nix — upstream's crane build, Rust
+#
+# Add an attribute to PACKAGES when another overlay starts compiling. Binary
+# repackagings (bws, linear-cli, rex-patched) are not worth a cache entry.
+#
+# A package is pushed only if its output is already in the local store — the
+# script never builds anything, so a host that does not install a package
+# (lumquat has no immurok) skips it. Cachix itself skips paths the cache
+# already holds, so a switch that changed nothing uploads nothing.
+#
+# Token: /run/secrets/cachix-auth-token, written by host-secrets-populate from
+# the `dev` secretspec scope (operator-readable, like linear-api-key — the
+# operator-tool pattern, docs/adr/0001). CACHIX_AUTH_TOKEN in the environment
+# wins if already set. Signing is server-side; no local signing key is used.
+set -uo pipefail
+
+CACHE=cattivi-public
+PACKAGES=(immurok worktrunk)
+TOKEN_FILE=/run/secrets/cachix-auth-token
+
+host="${1:-$(hostname -s)}"
+flake="$(cd "$(dirname "$0")/.." && pwd)"
+
+warn() { echo "cache-push: warning: $* — $CACHE not updated" >&2; exit 0; }
+
+command -v cachix >/dev/null || warn "cachix is not on PATH"
+
+if [[ -z "${CACHIX_AUTH_TOKEN:-}" ]]; then
+  [[ -r "$TOKEN_FILE" ]] || warn "no CACHIX_AUTH_TOKEN and $TOKEN_FILE is not readable"
+  CACHIX_AUTH_TOKEN="$(<"$TOKEN_FILE")"
+  export CACHIX_AUTH_TOKEN
+fi
+
+paths=()
+for pkg in "${PACKAGES[@]}"; do
+  out="$(nix eval --raw "$flake#nixosConfigurations.$host.pkgs.$pkg.outPath" 2>/dev/null)" || {
+    echo "cache-push: $pkg does not evaluate for $host — skipped"
+    continue
+  }
+  if nix path-info "$out" >/dev/null 2>&1; then
+    paths+=("$out")
+  else
+    echo "cache-push: $pkg not built on this host — skipped"
+  fi
+done
+
+((${#paths[@]})) || { echo "cache-push: nothing to push"; exit 0; }
+
+echo "cache-push: pushing ${#paths[@]} path(s) to $CACHE"
+# cachix prints a Haskell backtrace on failure; keep it out of the switch's
+# output and point at it instead.
+log="$(mktemp -t cache-push.XXXXXX.log)"
+if cachix push "$CACHE" "${paths[@]}" 2>"$log"; then
+  rm -f "$log"
+else
+  warn "cachix push failed (details: $log)"
+fi

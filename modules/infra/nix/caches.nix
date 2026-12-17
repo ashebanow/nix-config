@@ -10,6 +10,11 @@ let
     # see the dms input in flake.nix. Trusting this key means trusting
     # duxlabs' CI for what runs in yuzu's desktop session.
     "https://nix-cache.duxlabs.dev"
+    # The cattivi homelab's public cache: this repo's own from-source overlay
+    # builds (immurok, worktrunk), pushed by scripts/cache-push.sh at the tail
+    # of `just switch` (BOX-387). The Darwin hosts already substitute from it
+    # (modules/infra/darwin-builder.nix).
+    "https://cattivi-public.cachix.org"
   ];
   keys = [
     "cache.flakehub.com-3:hJuILl5sVK4iKm86JzgdXW12Y2Hwd5G07qKtHTOcDCM="
@@ -21,6 +26,7 @@ let
     "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
     "devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw="
     "dux-1:lrBykuzHKu9F6WsCbK83C9/uOrfqUY1kflRZtrUcMF0="
+    "cattivi-public.cachix.org-1:qQQ8FHPoEibPtL1FTZTmVbUL78KW2zCRk+LZPsRiwQ4="
   ];
 in
 {

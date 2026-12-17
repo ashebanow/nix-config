@@ -486,6 +486,18 @@ dotfiles:
       chezmoi update
     fi
 
+# ===== CACHE =====
+
+# Warns and exits 0 on any failure, so it is safe to call from the tail of
+# `just switch` — wiring that call into the global ~/.justfile (chezmoi,
+# home/dot_justfile.tmpl) is the other half of BOX-387. See
+# scripts/cache-push.sh.
+#
+# Push this host's from-source builds (immurok, worktrunk) to cattivi-public
+[group('nix')]
+cache-push host="":
+    {{justfile_directory()}}/scripts/cache-push.sh {{host}}
+
 # ===== MISC =====
 
 # Build the zmx binary (standalone, from the zmx repo)

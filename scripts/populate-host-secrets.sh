@@ -17,6 +17,7 @@
 #     /run/secrets/vk-gate             -> `just reliability-gate`             (0400 <operator-user>)
 #     /run/secrets/bifrost-admin-password -> `just reliability-gate` /api/logs (0400 <operator-user>)
 #     /run/secrets/git-signing-key     -> `git-ssh-signing-key` (agent load)  (0400 <operator-user>)
+#     /run/secrets/cachix-auth-token   -> scripts/cache-push.sh (`just switch`) (0400 <operator-user>)
 #
 # ... and, only when <desktop> is literally "true" (my.desktop), one more
 # invocation with the desktop scope:
@@ -123,6 +124,7 @@ case "${1:-host}" in
     write_user VK_PI /run/secrets/vk-pi "$2"
     write_user VK_GATE /run/secrets/vk-gate "$2"
     write_user BIFROST_ADMIN_PASSWORD /run/secrets/bifrost-admin-password "$2"
+    write_user CACHIX_AUTH_TOKEN /run/secrets/cachix-auth-token "$2"
     # Desktop hosts additionally resolve the `desktop` scope in a third
     # invocation (see below), which is where the signing key actually lands.
     # Nothing from it is read here, so there is no key left over for a host
