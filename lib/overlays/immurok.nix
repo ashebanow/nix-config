@@ -135,6 +135,13 @@ in
       ! test -e $out/bin/immurok-gui
       ! test -e $out/bin/immurok-session-agent
 
+      # With no daemon (there is none in the build sandbox) the client says
+      # so plainly, and exits non-zero, rather than failing some other way.
+      if status="$($out/bin/immurok-cli status 2>&1)"; then
+        echo "immurok-cli status succeeded with no daemon: $status" >&2; exit 1
+      fi
+      grep -F 'Cannot connect to daemon' <<<"$status"
+
       # The helper's interpreter must actually import dbus_fast.
       ${helperPython.interpreter} -c 'import dbus_fast'
       head -1 $out/bin/ble-notify-helper.py | grep -F '${helperPython.interpreter}'

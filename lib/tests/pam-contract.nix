@@ -24,18 +24,18 @@ let
   lib = base.pkgs.lib;
 
   withPam =
-    on:
+    enabled:
     (base.extendModules {
       modules = [
         {
           my.immurok = lib.mkForce true;
-          my.immurokPam = lib.mkForce on;
+          my.immurokPam = lib.mkForce enabled;
         }
       ];
     }).config;
 
-  on = withPam true;
-  off = withPam false;
+  pamOn = withPam true;
+  pamOff = withPam false;
 
   module = "pam_immurok.so";
 
@@ -77,7 +77,7 @@ let
   editedChecks =
     svc:
     let
-      text = pamText on svc;
+      text = pamText pamOn svc;
       ls = if text == null then [ ] else authLines text;
       iImmurok = indexOf module ls;
       iUnix = indexOf "pam_unix.so" ls;
@@ -97,14 +97,14 @@ let
     ];
 
   untouchedChecks = svc: [
-    (check (!(mentions on svc)) "${svc}: must not reference ${module} (deliberately untouched)")
+    (check (!(mentions pamOn svc)) "${svc}: must not reference ${module} (deliberately untouched)")
   ];
 
   # With the flag off, no rendered PAM service anywhere mentions the module.
   offChecks =
     let
-      services = builtins.attrNames off.security.pam.services;
-      leaking = builtins.filter (svc: mentions off svc) services;
+      services = builtins.attrNames pamOff.security.pam.services;
+      leaking = builtins.filter (svc: mentions pamOff svc) services;
     in
     [
       (check (services != [ ]) "flag off: found no rendered PAM services to inspect")
