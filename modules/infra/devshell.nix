@@ -58,6 +58,10 @@
           (import ../../lib/overlays/claude-code.nix)
           (import ../../lib/overlays/worktrunk.nix { inherit (inputs) worktrunk; })
           (import ../../lib/overlays/linear-cli.nix)
+          # Composed so `immurok` evaluates in this package set too (BOX-386);
+          # not installed in the shell. Linux-only: on the Macs it evaluates
+          # but is not buildable, and its PAM half is skipped.
+          (import ../../lib/overlays/immurok.nix)
         ]
       );
     in

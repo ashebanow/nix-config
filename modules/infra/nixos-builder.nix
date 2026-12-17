@@ -45,6 +45,9 @@ let
     # builder metadata (BOX-339). Provides `rex-patched`, consumed by
     # modules/features/rex.nix.
     (import ../../lib/overlays/rex.nix { inherit (inputs) rex; })
+    # The immurok fingerprint-key client, built from source (BOX-386).
+    # Provides `immurok`, consumed by modules/features/immurok.nix.
+    (import ../../lib/overlays/immurok.nix)
   ];
 
   # mkNixosHost — build one NixOS host from hosts/<hostName>/.
