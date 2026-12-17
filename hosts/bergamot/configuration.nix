@@ -62,14 +62,6 @@
       "disk-diet" # no nixpkgs package found
       # "dolphin" # nixpkgs' dolphin-emu needs to build sfml from source, which crashes the linker on real hardware
       "firefox" # low priority to migrate, keeping on cask for now
-      # immurok IK-1 fingerprint key client (BOX-385). Installs the app,
-      # /usr/local/bin/imk and pam_immurok.so; its postinstall wires
-      # sudo_local + authorization itself. Declared unconditionally —
-      # a missing key just falls through to the password. Remove ONLY
-      # via `brew uninstall --cask immurok` (never zap / by receipt):
-      # its uninstall pkg reverts the /etc/pam.d lines first, otherwise
-      # PAM points at a missing module and sudo stops working.
-      "immurok/tap/immurok"
       # "google-drive" # proprietary, no nixpkgs package
       "logseq" # nixpkgs package pulls in an EOL/insecure Electron — not worth the tradeoff
       "microsoft-auto-update" # proprietary Microsoft tooling
