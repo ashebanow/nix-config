@@ -40,6 +40,10 @@
 # files in /etc"). Move the file aside first, then roll back:
 #
 #   sudo mv /etc/pam.d/sudo_local /etc/pam.d/sudo_local.before-nix-darwin
+#
+# `just rollback` (the user-scope justfile in the chezmoi dotfiles) does this
+# for you, restores the file if the rollback fails, and warns when the
+# generation it lands on has the store symlink back.
 _: {
   my.modules.darwin.sudo-local =
     { lib, config, ... }:
