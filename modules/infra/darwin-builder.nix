@@ -237,8 +237,10 @@ let
             # here instead of running `brew trust` by hand so it doesn't
             # silently drift out of sync with homebrew.brews below.
             # vjeantet/tap: alerter (in homebrew.brews on both hosts).
+            # immurok/tap: immurok (in homebrew.casks on both hosts).
             trust.taps = [
               # "arto-app/tap"
+              "immurok/tap"
               "vjeantet/tap"
             ];
           };
