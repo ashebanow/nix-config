@@ -10,48 +10,30 @@
 #
 # Why the line is declared here
 # ─────────────────────────────
-# nix-darwin owns /etc/pam.d/sudo_local as a symlink into /nix/store. The
-# cask's install and uninstall scripts both rewrite that file with
-# `cp tmp /etc/pam.d/sudo_local`, which follows the symlink and writes
-# *into the store*. With store optimisation on, the empty sudo_local is
-# hard-linked to every other empty file in the store, so on bergamot one
-# install put the PAM line into ~2,800 store files at once (including
-# nix-darwin's ssh_config.d snippet, which broke ssh).
+# The vendor's install script adds the line to sudo_local and its uninstall
+# script strips it. Homebrew runs the uninstall script on `brew uninstall` and
+# also on every upgrade and reinstall. Declaring the line in Nix means the
+# file has the right contents whatever those scripts do in between, because
+# each switch rewrites it.
 #
-# Both vendor scripts skip sudo_local when they have nothing to do: install
-# writes only if no active pam_immurok line is present, and uninstall
-# writes only if one is. Declaring the line here keeps them from ever
-# writing to the store:
+# sudo_local is a regular file on the Macs, not a store symlink
+# (modules/infra/darwin-sudo-local.nix), so the vendor scripts edit it
+# harmlessly. That module writes it before the homebrew activation step, so:
 #
-#   flag on   etc activation puts the line in sudo_local, then Homebrew
-#             installs the cask; its install script finds the line and
-#             leaves sudo_local alone. Upgrades behave the same way.
-#   flag off  etc activation drops the line, then Homebrew's cleanup
-#             uninstalls the cask; its uninstall script finds no line in
-#             sudo_local and leaves it alone.
+#   flag on   sudo_local gains the line, then Homebrew installs the cask;
+#             its install script finds the line and leaves the file alone.
+#   flag off  sudo_local loses the line, then Homebrew's cleanup uninstalls
+#             the cask; its uninstall script finds no line there.
 #
-# This depends on nix-darwin running `etc` before `homebrew` in its
-# activation script (modules/system/activation-scripts.nix), which it
-# does. /etc/pam.d/authorization is a regular file, so the vendor scripts
-# edit it in place safely.
+# /etc/pam.d/authorization is a regular file nix-darwin does not manage; the
+# vendor scripts add and remove its line themselves.
 #
-# Rules that follow from this
-# ───────────────────────────
-#   * Uninstall by turning the flag off and switching. Never run
-#     `brew uninstall` by hand while the flag is on: the uninstall script
-#     would strip the declared line by writing into the store.
-#   * If a switch that turned the flag off reports a Homebrew failure, the
-#     cask may still be installed with no line declared, and a later
-#     reinstall would write into the store. Finish the removal right away
-#     with `brew uninstall --cask immurok` (safe: sudo_local has no line).
-#   * The vendor's uninstall deliberately keeps pam_immurok.so on disk, so
-#     a leftover reference fails fast to the password rather than breaking
+# Notes
+# ─────
+#   * Uninstall by turning the flag off and switching.
+#   * The vendor's uninstall deliberately keeps pam_immurok.so on disk, so a
+#     leftover reference fails fast to the password rather than breaking
 #     PAM. That is upstream's lockout guard, not ours.
-#
-# Repair, if a vendor script ever writes into the store again: the damage
-# lands on a deduplicated inode under /nix/store/.links. Restore its
-# original contents (for the empty file, `sudo truncate -s 0` on it), then
-# `nix store verify --all --no-trust` must report nothing modified.
 _: {
   my.modules.darwin.immurok-cask =
     { lib, config, ... }:
@@ -73,24 +55,14 @@ _: {
 
         assertions = [
           {
-            assertion = config.security.pam.services.sudo_local.enable;
-            message = ''
-              my.immurokCask declares the pam_immurok line through
-              security.pam.services.sudo_local, which is disabled. Without
-              it the vendor's scripts own /etc/pam.d/sudo_local and turning
-              the flag off no longer removes the line before uninstalling.
-            '';
-          }
-          {
             # "uninstall" only: it runs the cask's own uninstall stanza and
-            # nothing else, which is the path the reasoning above covers.
+            # nothing else.
             assertion = config.homebrew.enable && cleanup == "uninstall";
             message = ''
               my.immurokCask relies on homebrew.onActivation.cleanup =
               "uninstall" to remove the cask when the flag is turned off
-              (currently "${cleanup}"). Otherwise the cask can stay
-              installed with no declared line, and a later reinstall writes
-              into /nix/store.
+              (currently "${cleanup}"). Otherwise the cask stays installed
+              after the flag is turned off.
             '';
           }
         ];
