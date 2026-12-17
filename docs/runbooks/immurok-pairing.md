@@ -6,11 +6,12 @@ getting back from a bad slot. Spec: BOX-385. Decisions: BOX-380 (slots and
 procedure), BOX-378 (PAM), BOX-383 (Macs).
 
 Not here: installing anything. On yuzu, `my.immurok` installs the client and
-runs the daemon (`modules/features/immurok.nix`). On the Macs, the
-`immurok/tap/immurok` cask in `homebrew.casks` installs the app, `imk` and the
-PAM module, and its own post-install wires `/etc/pam.d/sudo_local` and
-`/etc/pam.d/authorization`. Repeating either here would go out of date within
-a release.
+runs the daemon (`modules/features/immurok.nix`). On the Macs,
+`my.immurokCask` installs the vendor's cask (the app, `imk` and the PAM
+module) and declares its `/etc/pam.d/sudo_local` line through nix-darwin
+(`modules/features/immurok-cask.nix`). The cask's own scripts still wire
+`/etc/pam.d/authorization`. Repeating any of that here would go out of date
+within a release.
 
 This was written **before** the keys were paired. Correct it wherever the
 hardware disagrees, and record the surprise under "What actually happened" at
@@ -146,8 +147,8 @@ session open while you do it.** If sudo breaks, that session runs
 | a polkit dialog (e.g. `pkexec true`), touch | succeeds |
 | the same dialog, key away | the password works |
 
-**On bergamot — 6. Install.** The cask is already declared, so a `just switch`
-installs it. Open the immurok app.
+**On bergamot — 6. Install.** `my.immurokCask` is already on, so a
+`just switch` installs it. Open the immurok app.
 
 **At the key — 7. Move it to the empty slot.** Touch the right ring finger.
 The key now advertises bergamot's slot, and yuzu shows it inactive.
@@ -253,13 +254,20 @@ Two more upstream features to leave alone on NixOS:
 
 ## Macs: removing the app
 
-Remove it **only** with `brew uninstall --cask immurok`, or by deleting the cask
-line and switching, which does the same thing. The cask's uninstall package
-removes the PAM lines before the module. Any other removal (dragging the app
-to the Bin, deleting `/usr/local/lib/pam/pam_immurok.so`) leaves
-`sudo_local` and `authorization` pointing at a missing module. PAM then fails
-to start the whole service, and **sudo and the admin dialog both stop
-working.**
+Remove it **only** by setting `my.immurokCask = false` in the host's
+`capabilities.nix` and switching. That one switch drops the `sudo_local`
+line first, then Homebrew cleanup uninstalls the cask, whose uninstall script
+removes the `authorization` line. **Not** `brew uninstall` by hand: the next
+switch would put the `sudo_local` line back and reinstall the cask. And not
+by dragging the app to the Bin or deleting
+`/usr/local/lib/pam/pam_immurok.so`: that leaves `sudo_local` and
+`authorization` pointing at a missing module, PAM fails to start the whole
+service, and **sudo and the admin dialog both stop working.**
+
+`sudo_local` is a regular file on the Macs, rewritten from the declared text
+on every switch (`modules/infra/darwin-sudo-local.nix`). Rolling back to a
+generation from before that change needs the file moved aside first;
+`just rollback` does it.
 
 Open question for BOX-394: can the Mac app's Hosts panel remove and re-add a
 host, or only switch? Record the answer here. yuzu's TUI can do both, so it
