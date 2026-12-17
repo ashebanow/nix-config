@@ -21,6 +21,11 @@ _: {
   my.cliBuildEssentials = true;
   my.cliTools = true;
 
+  # immurok IK-1 fingerprint key (BOX-385): the cask plus its sudo_local
+  # line, owned together. Turn off here to uninstall — never by hand.
+  # See modules/features/immurok-cask.nix.
+  my.immurokCask = true;
+
   # No my.rexClient (BOX-340): the Rex app provides both the server and the
   # CLI on macOS, so a Nix-installed copy is redundant — and the Home Manager
   # fragment ignores the flag on Darwin anyway. See modules/features/rex.nix.

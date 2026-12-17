@@ -1352,6 +1352,17 @@
       default = false;
       description = "Enable macOS-specific CLI tools (dockutil, xcodes, pinentry_mac).";
     };
+    immurokCask = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        macOS only: install the immurok IK-1 fingerprint-key client from the
+        vendor's Homebrew cask, and declare its pam_immurok line in
+        /etc/pam.d/sudo_local through nix-darwin. Turning it off removes the
+        line and uninstalls the cask in a single switch. See
+        modules/features/immurok-cask.nix.
+      '';
+    };
     cliAiTools = lib.mkOption {
       type = lib.types.bool;
       default = false;
