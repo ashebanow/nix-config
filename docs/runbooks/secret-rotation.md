@@ -19,7 +19,7 @@ every time it starts, and that file still held the old token.
 | `FLAKEHUB_TOKEN` | `/run/secrets/flakehub-token` | `host-secrets-populate.service` | at boot, or a switch that changes `secretspec.toml` |
 | `<HOST>_TAILSCALE_AUTH_KEY` | `/run/secrets/tailscale-auth-key` | same | same |
 | `REX_<HOST>_TS_AUTHKEY` | `/run/secrets/rex-tailscale-auth-key` | same | same |
-| `dev` scope (`LINEAR_API_KEY`, `VK_PI`, `VK_GATE`, `BIFROST_ADMIN_PASSWORD`) | `/run/secrets/<name>` | same | same |
+| `dev` scope (`LINEAR_API_KEY`, `VK_PI`, `VK_GATE`, `BIFROST_ADMIN_PASSWORD`, `CACHIX_AUTH_TOKEN`) | `/run/secrets/<name>` | same | same |
 | a stack's container secrets (memory, bifrost, openwebui) | podman secrets on tmpfs | `<stack>-secrets.service` | at boot, or a switch that changes the stack's scope or unit (docs/adr/0007) |
 
 `host-secrets-populate.service` is a oneshot with `RemainAfterExit`: once it has
