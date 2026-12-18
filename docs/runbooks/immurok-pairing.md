@@ -21,7 +21,7 @@ the end (BOX-393).
 
 | Key | Lives | Slot 1 | Slot 2 | Switch finger |
 | --- | --- | --- | --- | --- |
-| **G** (garage) | the shared desk | yuzu | bergamot | right ring, in fingerprint slot 5 |
+| **G** (garage) | the shared desk | yuzu | bergamot | right middle, in fingerprint slot 5 |
 | **M** (mobile) | with miraclemax, at its dock | miraclemax | empty, on purpose | **none**, on purpose |
 
 **Why G is split this way.** yuzu and bergamot share one monitor, keyboard and
@@ -56,7 +56,7 @@ Fill this in during BOX-393.
 
 | Key | Slot | Host | BLE address | Firmware | Auth fingers | Switch finger |
 | --- | --- | --- | --- | --- | --- | --- |
-| G | 1 | yuzu | | | | right ring (slot 5) |
+| G | 1 | yuzu | | | | right middle (slot 5) |
 | G | 2 | bergamot | | (same) | (same) | (same) |
 | M | 1 | miraclemax | | | | none |
 
@@ -81,8 +81,15 @@ never accepts slot 5 for authentication, and an auth finger never switches.
 So an ordinary touch can't move the key by accident, and the switch finger
 can't satisfy a password prompt.
 
-Fingers: **right ring = switch** (slot 5, key G only). **Left and right index =
-authentication** (slots 0 and 1), on both keys.
+Fingers: **right middle = switch** (slot 5, key G only). **Right index =
+authentication** (slot 0), with **left index** as a backup (slot 1), on both
+keys.
+
+Fingerprints are stored on the key, not per host slot: a factory reset wipes
+"all fingerprints, all keys, both host slots" as separate things. So each
+finger is enrolled **once** and works on whichever host the key is switched
+to. Don't enrol the same finger again for the second host; it would only use
+up an auth slot.
 
 ## Walk-through: setting up key G
 
@@ -105,14 +112,14 @@ do this once. Pairing into a key with no fingerprints is always allowed.
 **On yuzu — 2. Enrol the switch finger.**
 
 ```sh
-immurok-cli fp enroll 5              # right ring finger, several touches
+immurok-cli fp enroll 5              # right middle finger, several touches
 immurok-cli fp list                  # six slots, slot 5 marked as the switch
 ```
 
 (The TUI does the same: `immurok-cli tui`, `H`, then `s`. **`R` sits in the
 same menu and is factory reset.** See "The busy menu".)
 
-**At the key — 3. Prove it switches.** Touch the right ring finger. The key
+**At the key — 3. Prove it switches.** Touch the right middle finger. The key
 restarts on its other slot: **slot 1 flashes blue, slot 2 flashes white.**
 `immurok-cli slot status` on yuzu should show slot 2 active (empty). Touch it
 again to come back to yuzu. A touch of any other finger does nothing, because
@@ -124,8 +131,8 @@ neither. Check M explicitly; adding one there will be tempting later.*
 **On yuzu — 4. Enrol the authentication fingers.**
 
 ```sh
-immurok-cli fp enroll 0              # left index
-immurok-cli fp enroll 1              # right index
+immurok-cli fp enroll 0              # right index (the everyday finger)
+immurok-cli fp enroll 1              # left index (backup)
 immurok-cli fp verify                # touch one: should match
 immurok-cli settings                 # sudo and polkit unlock: on (the defaults)
 ```
@@ -141,7 +148,7 @@ session open while you do it.** If sudo breaks, that session runs
 
 | Check | Expect |
 | --- | --- |
-| `sudo -k; sudo true`, touch an index finger | succeeds without a password |
+| `sudo -k; sudo true`, touch the right index | succeeds without a password |
 | `sudo -k; sudo true`, press any key at the prompt | the password prompt appears |
 | `sudo -k; sudo true` with key G switched to slot 2 | a short wait, then the password prompt |
 | a polkit dialog (e.g. `pkexec true`), touch | succeeds |
@@ -151,12 +158,12 @@ session open while you do it.** If sudo breaks, that session runs
 **On bergamot — 6. Install.** `my.immurokCask` is already on, so a
 `just switch` installs it. Open the immurok app.
 
-**At the key — 7. Move it to the empty slot.** Touch the right ring finger.
+**At the key — 7. Move it to the empty slot.** Touch the right middle finger.
 The key now advertises bergamot's slot, and yuzu shows it inactive.
 
 **On bergamot — 8. Bind.** Start pairing in the app. Binding a second host
 takes two physical steps, in this order: **touch a registered auth finger**
-(an index), **then press the key's button.** Someone who finds the key can't
+(the right index), **then press the key's button.** Someone who finds the key can't
 bind it to their own computer without both.
 
 **On bergamot — 9. Verify.** `sudo -k; sudo true`, then touch: succeeds.
@@ -166,13 +173,13 @@ Remove the key from range: the password works.
 `sudo` on yuzu must **not** be satisfied by a touch; it falls through to the
 password. Confirm this rather than assuming it.
 
-**At the key — 11. Switch back to yuzu.** Touch the right ring finger. yuzu
+**At the key — 11. Switch back to yuzu.** Touch the right middle finger. yuzu
 answers again. **Leave the key on yuzu**, the desk machine, by default.
 
 ## Walk-through: key M on miraclemax
 
 At the dock, with the cask installed: open the app, pair, press the button
-when asked. Then enrol left and right index (slots 0 and 1) **from
+when asked. Then enrol right index (slot 0) and left index (slot 1) **from
 miraclemax**. No switch finger, no second slot. Verify: `sudo` succeeds after
 a touch. With the key away, `sudo` shows the password prompt exactly as
 before.
@@ -183,7 +190,7 @@ before.
 
 1. switch the KVM (keyboard and mouse)
 2. toggle the monitor input (yuzu is on DisplayPort, bergamot on HDMI)
-3. touch the right ring finger on key G
+3. touch the right middle finger on key G
 
 Step 3 is the only new one. It slots into a ritual that already has two
 steps, which is why the extra touch is acceptable. The key's resting state is
