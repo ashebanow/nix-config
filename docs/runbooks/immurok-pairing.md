@@ -105,7 +105,9 @@ immurok-cli slot status              # which host slots are taken, which is acti
 ```
 
 If `status` says _not paired_, pair now with `immurok-cli pair` and press the
-key's button when asked. yuzu's old daemon pairing data (`/var/lib/immurok`)
+key's button when asked. **The button is on the bottom of the key, not the
+fingerprint sensor on top.** Press it briefly: holding it for 3 seconds is a
+factory reset. yuzu's old daemon pairing data (`/var/lib/immurok`)
 did not survive. A BlueZ bond alone isn't the daemon's pairing, so expect to
 do this once. Pairing into a key with no fingerprints is always allowed.
 
@@ -119,11 +121,24 @@ immurok-cli fp list                  # six slots, slot 5 marked as the switch
 (The TUI does the same: `immurok-cli tui`, `H`, then `s`. **`R` sits in the
 same menu and is factory reset.** See "The busy menu".)
 
-**At the key — 3. Prove it switches.** Touch the right middle finger. The key
-restarts on its other slot: **slot 1 flashes blue, slot 2 flashes white.**
-`immurok-cli slot status` on yuzu should show slot 2 active (empty). Touch it
-again to come back to yuzu. A touch of any other finger does nothing, because
-no auth fingers exist yet.
+**At the key — 3. Prove it switches.** Touch the right middle finger until
+the light flashes green, then take your hand away. The key restarts on its
+other slot. Each slot has its own Bluetooth address and the key is visible to
+one host at a time, so **while it is on slot 2, yuzu can't reach it at all**:
+`immurok-cli status` says Disconnected and `slot status` says
+`NOT_CONNECTED`. Judge by the light:
+
+| Light | Meaning |
+| --- | --- |
+| blinking white | on slot 2, "waiting to connect as Computer 2" (manual) |
+| dark, right after switching to slot 1 | restarting; waiting for yuzu to connect (~8s) |
+| solid blue, then off | connected to yuzu; off is just idle |
+
+Touch it again to come back to yuzu, then **wait without touching** until it
+shows solid blue, or `immurok-cli status` says Connected. The dark wait looks
+like a failed switch, and a second touch while it's dark sends the key straight
+back to slot 2. The key never changes slot without a matched switch finger.
+A touch of any other finger does nothing, because no auth fingers exist yet.
 
 _BOX-389 ends here: key G has a switch finger and no auth fingers. Key M has
 neither. Check M explicitly; adding one there will be tempting later._
@@ -159,11 +174,13 @@ session open while you do it.** If sudo breaks, that session runs
 `just switch` installs it. Open the immurok app.
 
 **At the key — 7. Move it to the empty slot.** Touch the right middle finger.
-The key now advertises bergamot's slot, and yuzu shows it inactive.
+The key blinks white, advertising bergamot's slot, and yuzu can no longer see
+it.
 
 **On bergamot — 8. Bind.** Start pairing in the app. Binding a second host
 takes two physical steps, in this order: **touch a registered auth finger**
-(the right index), **then press the key's button.** Someone who finds the key can't
+(the right index), **then briefly press the button on the bottom of the
+key.** Someone who finds the key can't
 bind it to their own computer without both.
 
 **On bergamot — 9. Verify.** `sudo -k; sudo true`, then touch: succeeds.
@@ -173,8 +190,8 @@ Remove the key from range: the password works.
 `sudo` on yuzu must **not** be satisfied by a touch; it falls through to the
 password. Confirm this rather than assuming it.
 
-**At the key — 11. Switch back to yuzu.** Touch the right middle finger. yuzu
-answers again. **Leave the key on yuzu**, the desk machine, by default.
+**At the key — 11. Switch back to yuzu.** Touch the right middle finger, then
+leave it alone: yuzu reconnects in about 8 seconds (dark, then solid blue). **Leave the key on yuzu**, the desk machine, by default.
 
 ## Walk-through: key M on miraclemax
 
@@ -190,9 +207,11 @@ before.
 
 1. switch the KVM (keyboard and mouse)
 2. toggle the monitor input (yuzu is on DisplayPort, bergamot on HDMI)
-3. touch the right middle finger on key G
+3. touch the right middle finger on key G once, then don't touch it again
 
-Step 3 is the only new one. It slots into a ritual that already has two
+The key needs a few seconds to reach the other host (about 8 to reach yuzu,
+with the light dark meanwhile). A second touch in that window switches it
+straight back. Step 3 is the only new one. It slots into a ritual that already has two
 steps, which is why the extra touch is acceptable. The key's resting state is
 yuzu. If it's left on bergamot, nothing breaks: yuzu just asks for passwords
 until it's switched back.
