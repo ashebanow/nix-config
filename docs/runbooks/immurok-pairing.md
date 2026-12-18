@@ -206,8 +206,9 @@ address, same keys, no re-pairing.
   `H`, then `1` or `2`. This is fingerprint-gated. **Not tested by upstream on
   hardware.** See "Recovery".
 
-Order of operations: **never clear a slot if that would leave the key with
-one bound slot and fingerprints enrolled.** That's the one-way door.
+Order of operations: **never unpair the last bound slot while fingerprints are
+enrolled.** That's the one-way door. Clearing one of two bound slots is safe:
+the other slot stays bound.
 
 ### The one-way door
 
@@ -231,7 +232,7 @@ back to one host.
 | Situation | Way back |
 | --- | --- |
 | bergamot lost or wiped | from yuzu, clear slot 2 (`H`, `2`, touch a finger). **Untested upstream** (compile-checked only). If it fails, use the button hold below. |
-| yuzu's slot broken | clear it from bergamot, but **delete the fingerprints first** if that would leave one bound slot (the one-way door). Re-pair yuzu. |
+| yuzu's slot broken | clear it from bergamot (bergamot's slot stays bound, so fingerprints can stay). Re-pair yuzu. Only if yuzu's is the **last** bound slot, delete the fingerprints first (the one-way door). |
 | key stuck on a slot whose host you can't reach | touch the switch finger. That's what it's for. |
 | no switch finger, key on an unreachable slot | button hold (below). |
 | all else | **hold the key's button 3 seconds.** Erases both slots and all SSH/OTP/API keys; keeps fingerprints. Re-pair each host. There is no wired recovery: USB-C only charges. |

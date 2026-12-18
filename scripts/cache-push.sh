@@ -5,9 +5,11 @@
 # Usage: scripts/cache-push.sh [<host>]      (default: this machine's hostname)
 #        just cache-push [<host>]
 #
-# Meant to run at the tail of `just switch`. It never fails: every problem is a
-# warning naming the cache, and the exit status is 0, because a switch must not
-# fail because a cache is unreachable or a token is missing.
+# Run by hand for now. It is meant to run at the tail of `just switch`, but
+# that call lives in the global ~/.justfile (chezmoi, home/dot_justfile.tmpl)
+# and is not wired yet (BOX-387). It never fails: every problem is a warning
+# naming the cache, and the exit status is 0, so a switch will never fail
+# because a cache is unreachable or a token is missing.
 #
 # What is pushed: the packages this repo builds from source through its own
 # overlays, which no public cache holds — rebuilding them is the cost a cache
