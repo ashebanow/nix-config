@@ -19,10 +19,10 @@
 # Add an attribute to PACKAGES when another overlay starts compiling. Binary
 # repackagings (bws, linear-cli, rex-patched) are not worth a cache entry.
 #
-# A package is pushed only if its output is already in the local store — the
-# script never builds anything, so a host that does not install a package
-# (lumquat has no immurok) skips it. Cachix itself skips paths the cache
-# already holds, so a switch that changed nothing uploads nothing.
+# Works on NixOS and nix-darwin hosts alike. A package is pushed only if its
+# output is already in the local store — the script never builds anything, so
+# a host that does not install a package skips it. Cachix itself skips paths
+# the cache already holds, so a switch that changed nothing uploads nothing.
 #
 # Token: /run/secrets/cachix-auth-token, written by host-secrets-populate from
 # the `dev` secretspec scope (operator-readable, like linear-api-key — the
@@ -49,7 +49,14 @@ fi
 
 paths=()
 for pkg in "${PACKAGES[@]}"; do
-  out="$(nix eval --raw "$flake#nixosConfigurations.$host.pkgs.$pkg.outPath" 2>/dev/null)" || {
+  # The host's own package set, NixOS or nix-darwin: a Mac's worktrunk is an
+  # aarch64-darwin build no other host can produce for it.
+  out=""
+  for kind in nixosConfigurations darwinConfigurations; do
+    out="$(nix eval --raw "$flake#$kind.$host.pkgs.$pkg.outPath" 2>/dev/null)" && break
+    out=""
+  done
+  [[ -n "$out" ]] || {
     echo "cache-push: $pkg does not evaluate for $host — skipped"
     continue
   }
