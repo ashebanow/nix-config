@@ -19,10 +19,10 @@ the end (BOX-393).
 
 ## The two keys
 
-| Key | Lives | Slot 1 | Slot 2 | Switch finger |
-| --- | --- | --- | --- | --- |
-| **G** (garage) | the shared desk | yuzu | bergamot | right middle, in fingerprint slot 5 |
-| **M** (mobile) | with miraclemax, at its dock | miraclemax | empty, on purpose | **none**, on purpose |
+| Key            | Lives                        | Slot 1     | Slot 2            | Switch finger                       |
+| -------------- | ---------------------------- | ---------- | ----------------- | ----------------------------------- |
+| **G** (garage) | the shared desk              | yuzu       | bergamot          | right middle, in fingerprint slot 5 |
+| **M** (mobile) | with miraclemax, at its dock | miraclemax | empty, on purpose | **none**, on purpose                |
 
 **Why G is split this way.** yuzu and bergamot share one monitor, keyboard and
 mouse, so one key covers both. yuzu keeps slot 1, the slot it already holds:
@@ -47,18 +47,18 @@ identify a key is to connect it and read the result:
 3. Put a **physical label** on it at once (G or M). This is the one fact that
    can't be recovered later without repeating the whole exercise.
 
-Each slot advertises its own Bluetooth address, so record the address *with
-its slot*. Key G has two.
+Each slot advertises its own Bluetooth address, so record the address _with
+its slot_. Key G has two.
 
 ### Device record
 
 Fill this in during BOX-393.
 
-| Key | Slot | Host | BLE address | Firmware | Auth fingers | Switch finger |
-| --- | --- | --- | --- | --- | --- | --- |
-| G | 1 | yuzu | | | | right middle (slot 5) |
-| G | 2 | bergamot | | (same) | (same) | (same) |
-| M | 1 | miraclemax | | | | none |
+| Key | Slot | Host       | BLE address | Firmware | Auth fingers | Switch finger         |
+| --- | ---- | ---------- | ----------- | -------- | ------------ | --------------------- |
+| G   | 1    | yuzu       |             |          |              | right middle (slot 5) |
+| G   | 2    | bergamot   |             | (same)   | (same)       | (same)                |
+| M   | 1    | miraclemax |             |          |              | none                  |
 
 Firmware, the Mac app (1.6.x) and the Linux client (0.9.x) have separate
 version numbers. Dual-host needs firmware 1.7.0 or later. A Mac app version
@@ -66,12 +66,12 @@ below 1.7 does **not** mean the feature is missing.
 
 ## Enrolment order: the switch finger first
 
-Enrol the **switch finger before any authentication finger.** There are two
+Enroll the **switch finger before any authentication finger.** There are two
 reasons.
 
-* It is the only way to move a key between hosts. Without it, key G stays on
+- It is the only way to move a key between hosts. Without it, key G stays on
   whichever host it is serving, and bergamot can never be bound.
-* A key with no fingerprints is the only state in which every recovery path
+- A key with no fingerprints is the only state in which every recovery path
   works. Once auth fingers exist, the one-way door below can be entered.
   Enrolling the switch finger first keeps the key in its safest state for as
   long as possible.
@@ -104,7 +104,7 @@ immurok-cli status                   # connection, pairing, battery, firmware
 immurok-cli slot status              # which host slots are taken, which is active
 ```
 
-If `status` says *not paired*, pair now with `immurok-cli pair` and press the
+If `status` says _not paired_, pair now with `immurok-cli pair` and press the
 key's button when asked. yuzu's old daemon pairing data (`/var/lib/immurok`)
 did not survive. A BlueZ bond alone isn't the daemon's pairing, so expect to
 do this once. Pairing into a key with no fingerprints is always allowed.
@@ -125,8 +125,8 @@ restarts on its other slot: **slot 1 flashes blue, slot 2 flashes white.**
 again to come back to yuzu. A touch of any other finger does nothing, because
 no auth fingers exist yet.
 
-*BOX-389 ends here: key G has a switch finger and no auth fingers. Key M has
-neither. Check M explicitly; adding one there will be tempting later.*
+_BOX-389 ends here: key G has a switch finger and no auth fingers. Key M has
+neither. Check M explicitly; adding one there will be tempting later._
 
 **On yuzu — 4. Enrol the authentication fingers.**
 
@@ -146,14 +146,14 @@ be on for a finger to work.
 session open while you do it.** If sudo breaks, that session runs
 `nixos-rebuild switch --rollback`. Login is never affected. Then check:
 
-| Check | Expect |
-| --- | --- |
-| `sudo -k; sudo true`, touch the right index | succeeds without a password |
-| `sudo -k; sudo true`, press any key at the prompt | the password prompt appears |
-| `sudo -k; sudo true` with key G switched to slot 2 | a short wait, then the password prompt |
-| a polkit dialog (e.g. `pkexec true`), touch | succeeds |
-| the same dialog, key away | the password works |
-| the same dialog, key in range, don't touch | the password field appears after ~10s (polkit-1's `timeout=10`; a dialog has no keypress escape) |
+| Check                                              | Expect                                                                                           |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `sudo -k; sudo true`, touch the right index        | succeeds without a password                                                                      |
+| `sudo -k; sudo true`, press any key at the prompt  | the password prompt appears                                                                      |
+| `sudo -k; sudo true` with key G switched to slot 2 | a short wait, then the password prompt                                                           |
+| a polkit dialog (e.g. `pkexec true`), touch        | succeeds                                                                                         |
+| the same dialog, key away                          | the password works                                                                               |
+| the same dialog, key in range, don't touch         | the password field appears after ~10s (polkit-1's `timeout=10`; a dialog has no keypress escape) |
 
 **On bergamot — 6. Install.** `my.immurokCask` is already on, so a
 `just switch` installs it. Open the immurok app.
@@ -207,9 +207,9 @@ Clearing a host's slot gives that slot a **new Bluetooth address**, so the
 removed host never sees the key again. The other slot is untouched: same
 address, same keys, no re-pairing.
 
-* **Clear your own slot** (from the host in that slot): no fingerprint needed.
+- **Clear your own slot** (from the host in that slot): no fingerprint needed.
   The key restarts.
-* **Clear the other slot** (that host is lost or away): `immurok-cli tui`,
+- **Clear the other slot** (that host is lost or away): `immurok-cli tui`,
   `H`, then `1` or `2`. This is fingerprint-gated. **Not tested by upstream on
   hardware.** See "Recovery".
 
@@ -222,8 +222,8 @@ the other slot stays bound.
 If a key has only one slot bound **and** fingerprints enrolled, unpairing that
 slot leaves a key that:
 
-* can't be paired again (`PAIR_INIT` → `SEC_ERR_NEEDS_RESET`);
-* can't be factory reset or have fingerprints deleted (both →
+- can't be paired again (`PAIR_INIT` → `SEC_ERR_NEEDS_RESET`);
+- can't be factory reset or have fingerprints deleted (both →
   `SEC_ERR_NOT_PAIRED`, because unpaired keys only accept six commands).
 
 The only way out is the **3-second button hold**, which erases every SSH, OTP
@@ -236,14 +236,14 @@ back to one host.
 
 ## Recovery
 
-| Situation | Way back |
-| --- | --- |
-| bergamot lost or wiped | from yuzu, clear slot 2 (`H`, `2`, touch a finger). **Untested upstream** (compile-checked only). If it fails, use the button hold below. |
-| yuzu's slot broken | clear it from bergamot (bergamot's slot stays bound, so fingerprints can stay). Re-pair yuzu. Only if yuzu's is the **last** bound slot, delete the fingerprints first (the one-way door). |
-| key stuck on a slot whose host you can't reach | touch the switch finger. That's what it's for. |
-| no switch finger, key on an unreachable slot | button hold (below). |
-| all else | **hold the key's button 3 seconds.** Erases both slots and all SSH/OTP/API keys; keeps fingerprints. Re-pair each host. There is no wired recovery: USB-C only charges. |
-| sudo broken on yuzu after a switch | from the root shell or SSH session you kept open, `nixos-rebuild switch --rollback`. Login is never affected, because `login`, `gdm-password` and the shell's lock stack are untouched. |
+| Situation                                      | Way back                                                                                                                                                                                   |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| bergamot lost or wiped                         | from yuzu, clear slot 2 (`H`, `2`, touch a finger). **Untested upstream** (compile-checked only). If it fails, use the button hold below.                                                  |
+| yuzu's slot broken                             | clear it from bergamot (bergamot's slot stays bound, so fingerprints can stay). Re-pair yuzu. Only if yuzu's is the **last** bound slot, delete the fingerprints first (the one-way door). |
+| key stuck on a slot whose host you can't reach | touch the switch finger. That's what it's for.                                                                                                                                             |
+| no switch finger, key on an unreachable slot   | button hold (below).                                                                                                                                                                       |
+| all else                                       | **hold the key's button 3 seconds.** Erases both slots and all SSH/OTP/API keys; keeps fingerprints. Re-pair each host. There is no wired recovery: USB-C only charges.                    |
+| sudo broken on yuzu after a switch             | from the root shell or SSH session you kept open, `nixos-rebuild switch --rollback`. Login is never affected, because `login`, `gdm-password` and the shell's lock stack are untouched.    |
 
 ## The busy menu
 
@@ -256,9 +256,9 @@ between a slip and a full re-setup. Prefer the plain commands
 
 Two more upstream features to leave alone on NixOS:
 
-* `immurok-cli pam ...` and the TUI's PAM toggles edit `/etc/pam.d` directly.
+- `immurok-cli pam ...` and the TUI's PAM toggles edit `/etc/pam.d` directly.
   Here those files are generated from the config. Use `my.immurokPam` instead.
-* `immurok-cli factory-reset` and `imk`'s deprecated `PAIR:RESET` path are the
+- `immurok-cli factory-reset` and `imk`'s deprecated `PAIR:RESET` path are the
   real erase.
 
 ## Macs: removing the app
