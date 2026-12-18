@@ -25,8 +25,9 @@
 let
   password = "alice-pw";
 
-  # Answers every request on /run/immurok/pam.sock with argv[1] and appends
-  # the request line to argv[2], so the test can see what the module sent.
+  # Answers every request on /run/immurok/pam.sock with argv[1] (or, for
+  # HANG, never answers) and appends the request line to argv[2], so the test
+  # can see what the module sent.
   fakeDaemon = pkgs.writers.writePython3 "fake-immurok-daemon" { } ''
     import os
     import socket
@@ -40,11 +41,15 @@ let
     s.bind(path)
     os.chmod(path, 0o666)
     s.listen(8)
+    held = []  # HANG: connections kept open and never answered
     while True:
         c, _ = s.accept()
         req = c.recv(256).decode(errors="replace")
         with open(log, "a") as f:
             f.write(req + "\n")
+        if verdict == "HANG":
+            held.append(c)
+            continue
         c.sendall((verdict + "\n").encode())
         c.close()
   '';
@@ -135,6 +140,20 @@ pkgs.testers.runNixOSTest {
         machine.fail(
             "journalctl -b -t polkit-agent-helper-1 --no-pager"
             " | grep -F 'pam_authenticate failed'"
+        )
+
+    with subtest("polkit-1 stops waiting on an unanswered finger well inside 40s"):
+        # The key in range and nobody touching it: the daemon holds the
+        # request open. A GUI dialog has no keypress escape, so the module's
+        # own timeout is the only thing that brings up the password field.
+        # Upstream's 40s default would still be waiting when we look.
+        fake("HANG")
+        since = machine.succeed("date +%s").strip()
+        machine.execute(pkexec().replace("timeout 30", "timeout 25"))
+        machine.succeed(f"grep -Fx 'AUTH:alice:polkit-1:hints' {LOG}")
+        machine.succeed(
+            f"journalctl --since @{since} -t polkit-agent-helper-1 --no-pager"
+            " | grep -F 'pam_unix(polkit-1:auth)'"
         )
 
     with subtest("a refused finger falls through to the password"):

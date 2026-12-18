@@ -127,10 +127,26 @@
 
       # The two services that accept a finger. Everything else is left alone
       # (see the header).
-      pamServices = [
-        "sudo"
-        "polkit-1"
-      ];
+      pamServices = builtins.attrNames pamArgs;
+
+      # Module arguments per service. The module waits for a finger until the
+      # daemon answers or `timeout=` seconds pass (upstream default 40), and
+      # only on a terminal can a keypress or Ctrl+C cut that short.
+      #
+      #   sudo      a terminal, so the escape exists: upstream's 40s stands.
+      #   polkit-1  never a terminal — the stack runs in polkit's agent helper,
+      #             a system service, whichever agent (DMS's dialog, pkexec's
+      #             or systemctl's text agent) is asking. The dialog shows no
+      #             password field until the module returns, so with the key
+      #             in range and no touch it would sit blank for 40s. 10s is
+      #             time to notice the LED and touch.
+      #
+      # A key out of range costs nothing either way: the daemon answers
+      # NOT_CONNECTED at once.
+      pamArgs = {
+        sudo = [ ];
+        "polkit-1" = [ "timeout=10" ];
+      };
 
       authRules = svc: config.security.pam.services.${svc}.rules.auth;
     in
@@ -224,13 +240,14 @@
         })
 
         (lib.mkIf cfg.immurokPam {
-          security.pam.services = lib.genAttrs pamServices (svc: {
+          security.pam.services = lib.mapAttrs (svc: args: {
             rules.auth.immurok = {
               order = (authRules svc).unix.order - 10;
               control = "sufficient";
               modulePath = "${pkg}/lib/security/pam_immurok.so";
+              inherit args;
             };
-          });
+          }) pamArgs;
         })
 
         {
