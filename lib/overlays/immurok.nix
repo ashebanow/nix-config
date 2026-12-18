@@ -110,6 +110,17 @@ in
       make -C pam CC=$CC test
     '';
 
+    # The daemon starts its BLE helper as `python3 <script>`, looking python3
+    # up on PATH — so the helper's shebang (below) is never used, and the
+    # systemd unit's PATH has no python3 at all. Every session then died
+    # before the helper's READY: `immurok-cli status` showed "Starting up
+    # (Bluetooth connected, session not ready yet)" forever (BOX-388). Point
+    # it at the interpreter that has dbus-fast.
+    postPatch = ''
+      substituteInPlace crates/immurok-daemon/src/ble.rs \
+        --replace-fail 'Command::new("python3")' 'Command::new("${helperPython.interpreter}")'
+    '';
+
     postInstall = ''
       install -Dm755 scripts/ble-notify-helper.py $out/bin/ble-notify-helper.py
       substituteInPlace $out/bin/ble-notify-helper.py \
@@ -142,9 +153,12 @@ in
       fi
       grep -F 'Cannot connect to daemon' <<<"$status"
 
-      # The helper's interpreter must actually import dbus_fast.
+      # The helper's interpreter must actually import dbus_fast, and the
+      # daemon must start the helper with it, not with whatever python3 is
+      # on PATH (none, under systemd).
       ${helperPython.interpreter} -c 'import dbus_fast'
       head -1 $out/bin/ble-notify-helper.py | grep -F '${helperPython.interpreter}'
+      grep -qaF '${helperPython.interpreter}' $out/bin/immurok-daemon
     ''
     + lib.optionalString withPam ''
       test -f $out/lib/security/pam_immurok.so
