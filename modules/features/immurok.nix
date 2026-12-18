@@ -86,7 +86,34 @@
 # The CLI's `immurok-cli pam ...` subcommand edits /etc/pam.d directly; on
 # NixOS those files are generated, so never use it — the flags above are the
 # only way PAM changes here.
-_: {
+#
+# ## Tests
+#
+#   lib/tests/pam-contract.nix  yuzu's real stacks: composition and order
+#                               (nix eval, runs anywhere).
+#   checks.x86_64-linux.immurok-pam
+#                               this module in a VM: real sudo and pkexec
+#                               against a fake daemon — finger, fallback,
+#                               trust boundary (lib/tests/immurok-pam-vm.nix).
+{ config, ... }:
+{
+  perSystem =
+    {
+      pkgs,
+      system,
+      lib,
+      ...
+    }:
+    {
+      # Boots a VM, like the disko checks: x86_64-linux only.
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        immurok-pam = import ../../lib/tests/immurok-pam-vm.nix {
+          pkgs = pkgs.extend (import ../../lib/overlays/immurok.nix);
+          immurokModule = config.my.modules.nixos.immurok;
+        };
+      };
+    };
+
   my.modules.nixos.immurok =
     {
       lib,
@@ -154,6 +181,10 @@ _: {
 
             serviceConfig = {
               Type = "simple";
+              # Empty unless daemon.env sets it (EnvironmentFile wins over
+              # Environment), so systemd does not warn about an unset variable
+              # on every start.
+              Environment = "IMMUROK_DAEMON_ARGS=";
               EnvironmentFile = "-/etc/immurok/daemon.env";
               ExecStart = "${pkg}/bin/immurok-daemon $IMMUROK_DAEMON_ARGS";
               User = "immurok";

@@ -81,6 +81,7 @@ let
       ls = if text == null then [ ] else authLines text;
       iImmurok = indexOf module ls;
       iUnix = indexOf "pam_unix.so" ls;
+      iDeny = indexOf "pam_deny.so" ls;
       line = if iImmurok == null then "" else builtins.elemAt ls iImmurok;
     in
     [
@@ -93,7 +94,9 @@ let
       (check (
         builtins.match "auth[[:space:]]+sufficient[[:space:]].*" line != null
       ) "${svc}: ${module} must be `sufficient`, so a miss falls through to the password")
-      (check (indexOf "pam_deny.so" ls != null) "${svc}: pam_deny.so must still end the auth stack")
+      (check (
+        iDeny != null && iDeny == builtins.length ls - 1
+      ) "${svc}: pam_deny.so must still end the auth stack, so a finger miss plus a wrong password fails")
     ];
 
   untouchedChecks = svc: [
