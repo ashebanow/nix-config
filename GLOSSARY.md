@@ -46,8 +46,14 @@ _Avoid_: manual build, re-run (that means repeating a specific run)
 
 **Nix cache**:
 Our own store of Nix build outputs that jobs fetch from before building, so a result one run built is not built again. Only trusted runs on our own hardware may add to it; every other run only reads.
-_Avoid_: binary cache (that also means cache.nixos.org), Cachix (a product we chose not to use), substituter (that is the client setting)
+_Avoid_: binary cache (that also means cache.nixos.org), Cachix (CI does not use it; that is the public cache, a separate thing), substituter (that is the client setting)
 
 **Build cache**:
 Reusable layers from earlier container image builds, kept so a later build of the same image can skip the steps that did not change. Only trusted runs on our own hardware may add to it; every other run only reads.
 _Avoid_: layer cache (ambiguous between one runner slot's local layers and the shared copy), registry cache
+
+## Hosts
+
+**Public cache**:
+cattivi-public, a Cachix cache holding the packages this repo compiles from source through its own overlays (immurok, worktrunk), so one host's build saves the others from repeating it. A host pushes its own builds after a switch (`just cache-push`); every host substitutes from it. Unrelated to CI's Nix cache.
+_Avoid_: Nix cache (that is CI's own store), binary cache, Cachix (the product, not this cache)

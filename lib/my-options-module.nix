@@ -1029,6 +1029,30 @@
       description = "Enable zmx session persistence tool.";
     };
 
+    # immurok IK-1 BLE fingerprint key (spec BOX-385). Two flags, because
+    # "installed" and "sudo now wants a finger" are different blast radii and
+    # must be separable. NixOS scope only — see modules/features/immurok.nix.
+    immurok = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Install the immurok Linux client and run its daemon as a system
+        service under its own `immurok` user, with Bluetooth enabled. Does
+        not touch PAM: every password prompt behaves exactly as before.
+      '';
+    };
+
+    immurokPam = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Let a fingerprint on the immurok key satisfy `sudo` and polkit
+        (`polkit-1`) prompts, falling back to the password when the key does
+        not answer. Requires my.immurok (asserted). No other PAM service is
+        touched — see modules/features/immurok.nix for why.
+      '';
+    };
+
     # Rex — the terminal multiplexer, in two roles. A host picks the ones it
     # plays; they are separate flags because they are separate layers, not
     # alternatives (see modules/features/rex.nix):
