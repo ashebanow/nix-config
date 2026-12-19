@@ -142,16 +142,21 @@
       #   sudo      a terminal, so the escape exists: upstream's 40s stands.
       #   polkit-1  never a terminal — the stack runs in polkit's agent helper,
       #             a system service, whichever agent (DMS's dialog, pkexec's
-      #             or systemctl's text agent) is asking. The dialog shows no
-      #             password field until the module returns, so with the key
-      #             in range and no touch it would sit blank for 40s. 10s is
-      #             time to notice the LED and touch.
+      #             or systemctl's text agent) is asking. DMS's dialog shows
+      #             its password field at once, but the password is only
+      #             asked for once the module returns, so a password user
+      #             waits out the whole window. 10s proved too short to
+      #             notice the dialog and touch (yuzu, 2026-12-19); 20s is
+      #             the compromise. It also sets how long a dismissed dialog
+      #             keeps the daemon busy: the helper waits on after the
+      #             dialog closes, and a new pkexec inside that window gets
+      #             BUSY and goes straight to the password.
       #
       # A key out of range costs nothing either way: the daemon answers
       # NOT_CONNECTED at once.
       pamArgs = {
         sudo = [ ];
-        "polkit-1" = [ "timeout=10" ];
+        "polkit-1" = [ "timeout=20" ];
       };
 
       authRules = svc: config.security.pam.services.${svc}.rules.auth;

@@ -154,7 +154,7 @@ pkgs.testers.runNixOSTest {
         # Upstream's 40s default would still be waiting when we look.
         fake("HANG")
         since = machine.succeed("date +%s").strip()
-        machine.execute(pkexec().replace("timeout 30", "timeout 25"))
+        machine.execute(pkexec().replace("timeout 30", "timeout 32"))
         machine.succeed(f"grep -Fx 'AUTH:alice:polkit-1:hints' {LOG}")
         machine.succeed(
             f"journalctl --since @{since} -t polkit-agent-helper-1 --no-pager"
