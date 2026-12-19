@@ -144,10 +144,11 @@
       #             a system service, whichever agent (DMS's dialog, pkexec's
       #             or systemctl's text agent) is asking. DMS's dialog shows
       #             its password field at once, but the password is only
-      #             asked for once the module returns, so a password user
-      #             waits out the whole window. 10s proved too short to
-      #             notice the dialog and touch (yuzu, 2026-12-19); 20s is
-      #             the compromise. It also sets how long a dismissed dialog
+      #             asked for once the module returns: a typed password plus
+      #             Enter still waits out the window. So the window is a
+      #             trade-off. 20s was tried on yuzu (2026-12-19) and the
+      #             password wait felt worse than a tight touch window, so
+      #             it is back to 10s. It also sets how long a dismissed dialog
       #             keeps the daemon busy: the helper waits on after the
       #             dialog closes, and a new pkexec inside that window gets
       #             BUSY and goes straight to the password.
@@ -156,7 +157,7 @@
       # NOT_CONNECTED at once.
       pamArgs = {
         sudo = [ ];
-        "polkit-1" = [ "timeout=20" ];
+        "polkit-1" = [ "timeout=10" ];
       };
 
       authRules = svc: config.security.pam.services.${svc}.rules.auth;
