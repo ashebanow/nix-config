@@ -42,8 +42,11 @@ _: {
           "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJhsuxHH4J5rPM5XNosTiTdHOX+NnZzHmePfEFTyaAs1 ashebanow@gmail.com"
         ];
 
-        # Sudo access for wheel group
-        security.sudo.wheelNeedsPassword = false;
+        # Sudo access for wheel group. Passwordless by default (servers, and
+        # the podman install flow in docs/runbooks/install-or-reinstall-a-server.md);
+        # my.immurokPam turns the password back on, because there a touch
+        # makes it cheap (modules/features/immurok.nix).
+        security.sudo.wheelNeedsPassword = lib.mkDefault false;
 
         # ── Power management ─────────────────────────────────────────
         # A host that must be reachable over the network should not sleep out

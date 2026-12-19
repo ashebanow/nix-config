@@ -75,6 +75,12 @@
 #   login         already carries an early password rule and the GNOME keyring
 #                 rule; a bad hook there makes the machine unloggable.
 #
+# sudo itself must ask. base.nix makes wheel passwordless (mkDefault), and a
+# NOPASSWD sudoers rule means sudo never runs the auth stack, so the finger
+# rule would sit there unused: that was yuzu until BOX-385's step 5 caught it.
+# So my.immurokPam sets wheelNeedsPassword, and an assertion refuses a host
+# that forces it back off.
+#
 # So every failure mode is "sudo / admin prompts stop working", never "cannot
 # log in". Recovery: a root shell or SSH session, `nixos-rebuild switch
 # --rollback`. Two checks pin it: the assertions below (a password rule
@@ -240,6 +246,7 @@
         })
 
         (lib.mkIf cfg.immurokPam {
+          security.sudo.wheelNeedsPassword = true;
           security.pam.services = lib.mapAttrs (svc: args: {
             rules.auth.immurok = {
               order = (authRules svc).unix.order - 10;
@@ -255,6 +262,10 @@
             {
               assertion = cfg.immurokPam -> cfg.immurok;
               message = "my.immurokPam needs my.immurok: the PAM rule would reference pam_immurok.so with no daemon behind its socket.";
+            }
+            {
+              assertion = cfg.immurokPam -> config.security.sudo.wheelNeedsPassword;
+              message = "my.immurokPam: security.sudo.wheelNeedsPassword is false, so sudo never runs its auth stack and neither the finger nor the password is ever asked for.";
             }
           ]
           ++ lib.optionals cfg.immurokPam (

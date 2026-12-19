@@ -57,28 +57,33 @@ in
 pkgs.testers.runNixOSTest {
   name = "immurok-pam";
 
-  nodes.machine = {
-    imports = [
-      ../my-options-module.nix
-      immurokModule
-    ];
-    my = {
-      hostName = "machine";
-      immurok = true;
-      immurokPam = true;
+  nodes.machine =
+    { lib, ... }:
+    {
+      imports = [
+        ../my-options-module.nix
+        immurokModule
+      ];
+      my = {
+        hostName = "machine";
+        immurok = true;
+        immurokPam = true;
+      };
+      # yuzu gets polkit and the setuid pkexec from its desktop; this minimal
+      # node must ask for both.
+      security.polkit = {
+        enable = true;
+        enablePkexecWrapper = true;
+      };
+      # As base.nix does on every host: the module must turn this back on, or
+      # sudo never asks and the wrong-password subtests below go green-for-red.
+      security.sudo.wheelNeedsPassword = lib.mkDefault false;
+      users.users.alice = {
+        isNormalUser = true;
+        extraGroups = [ "wheel" ];
+        inherit password;
+      };
     };
-    # yuzu gets polkit and the setuid pkexec from its desktop; this minimal
-    # node must ask for both.
-    security.polkit = {
-      enable = true;
-      enablePkexecWrapper = true;
-    };
-    users.users.alice = {
-      isNormalUser = true;
-      extraGroups = [ "wheel" ];
-      inherit password;
-    };
-  };
 
   testScript = ''
     LOG = "/run/immurok/requests.log"
