@@ -26,12 +26,12 @@
   my.accessFallbackPort = 2222;
   my.zmx = true;
 
-  # immurok IK-1 fingerprint key (spec BOX-385). The daemon runs and the CLI
-  # can see the key; authentication is unchanged. my.immurokPam (a finger for
-  # sudo and polkit) stays off until the switch finger and an auth finger are
-  # enrolled — docs/runbooks/immurok-pairing.md gives the order and why.
+  # immurok IK-1 fingerprint key (spec BOX-385). my.immurokPam lets a finger
+  # satisfy sudo and polkit, with the password as fallback; login and the
+  # lock screen are untouched. Turn it on only once auth fingers are enrolled
+  # on key G — docs/runbooks/immurok-pairing.md gives the order and why.
   my.immurok = true;
-  my.immurokPam = false;
+  my.immurokPam = true;
 
   # Rex (BOX-292). yuzu is the machine other devices attach to: the laptop and
   # the macs connect here over the tailnet, so it needs a persistent server,
