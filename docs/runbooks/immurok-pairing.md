@@ -64,17 +64,25 @@ Firmware, the Mac app (1.6.x) and the Linux client (0.9.x) have separate
 version numbers. Dual-host needs firmware 1.7.0 or later. A Mac app version
 below 1.7 does **not** mean the feature is missing.
 
-## Enrolment order: the switch finger first
+## Enrolment order: an auth finger first, the switch finger last
 
-Enroll the **switch finger before any authentication finger.** There are two
-reasons.
+Enrol **an authentication finger before the switch finger.** Once a key has
+any fingerprint, every further enrolment (and every delete) has to be approved
+by touching an enrolled finger. The switch finger can't approve anything: a
+slot-5 match always switches hosts, even while the key is waiting for an
+approval. So a key whose only fingerprint is the switch finger is stuck. It
+can't enrol another finger and can't delete the switch finger (`0xfe`, or the
+key switches and the command times out). Only a factory reset gets it out.
+Found the hard way on key G, 2026-12-19.
 
-- It is the only way to move a key between hosts. Without it, key G stays on
-  whichever host it is serving, and bergamot can never be bound.
-- A key with no fingerprints is the only state in which every recovery path
-  works. Once auth fingers exist, the one-way door below can be entered.
-  Enrolling the switch finger first keeps the key in its safest state for as
-  long as possible.
+The cost: from the first auth finger on, the one-way door below can be
+entered. A key with no fingerprints is the only state in which every recovery
+path works, and that state now ends at step 2. **Don't unpair yuzu until
+bergamot is bound as well.**
+
+The switch finger is still the only way to move a key between hosts. Without
+it, key G stays on whichever host it is serving, and bergamot can never be
+bound.
 
 Fingerprint slots: **0–4 authenticate; 5 only switches hosts.** The firmware
 never accepts slot 5 for authentication, and an auth finger never switches.
@@ -111,12 +119,28 @@ factory reset. yuzu's old daemon pairing data (`/var/lib/immurok`)
 did not survive. A BlueZ bond alone isn't the daemon's pairing, so expect to
 do this once. Pairing into a key with no fingerprints is always allowed.
 
-**On yuzu — 2. Enrol the switch finger.**
+**On yuzu — 2. Enrol the fingers: auth first, switch last.**
 
 ```sh
-immurok-cli fp enroll 5              # right middle finger, several touches
-immurok-cli fp list                  # six slots, slot 5 marked as the switch
+immurok-cli fp enroll 0              # right index (the everyday finger); no approval needed on an empty key
+immurok-cli fp enroll 1              # left index (backup); approve with the right index
+immurok-cli fp enroll 5              # right middle = switch; approve with an index finger
+immurok-cli fp list                  # slots 0, 1 and 5; slot 5 marked as the switch
+immurok-cli fp verify                # touch an index finger: should match
+immurok-cli settings                 # sudo and polkit unlock: on (the defaults)
 ```
+
+When it says "Verify with an enrolled finger to authorize enrollment", touch an
+**index** finger. The right middle finger would switch the key instead. Vary
+the angle and the part of the finger across the enrolment touches (tip, both
+sides). A wide enrolment matches more reliably.
+
+`immurok-cli set sudo` / `set polkit` turn the **daemon's** willingness to
+answer each service on and off. That is separate from the PAM rule. Both must
+be on for a finger to work.
+
+The one-way door is open from here on: **don't unpair yuzu** until bergamot is
+bound too.
 
 (The TUI does the same: `immurok-cli tui`, `H`, then `s`. **`R` sits in the
 same menu and is factory reset.** See "The busy menu".)
@@ -138,23 +162,13 @@ Touch it again to come back to yuzu, then **wait without touching** until it
 shows solid blue, or `immurok-cli status` says Connected. The dark wait looks
 like a failed switch, and a second touch while it's dark sends the key straight
 back to slot 2. The key never changes slot without a matched switch finger.
-A touch of any other finger does nothing, because no auth fingers exist yet.
+A touch of an index finger never switches.
 
-_BOX-389 ends here: key G has a switch finger and no auth fingers. Key M has
-neither. Check M explicitly; adding one there will be tempting later._
+_BOX-389 ends here: key G has two auth fingers and a switch finger. Key M has
+no switch finger. Check M explicitly; adding one there will be tempting later._
 
-**On yuzu — 4. Enrol the authentication fingers.**
-
-```sh
-immurok-cli fp enroll 0              # right index (the everyday finger)
-immurok-cli fp enroll 1              # left index (backup)
-immurok-cli fp verify                # touch one: should match
-immurok-cli settings                 # sudo and polkit unlock: on (the defaults)
-```
-
-`immurok-cli set sudo` / `set polkit` turn the **daemon's** willingness to
-answer each service on and off. That is separate from the PAM rule. Both must
-be on for a finger to work.
+**On yuzu — 4.** (Merged into step 2: auth fingers are enrolled before the
+switch finger.)
 
 **On yuzu — 5. Let a finger satisfy sudo.** Set `my.immurokPam = true` in
 `hosts/yuzu/configuration.nix` and switch. **Keep a root shell or an SSH
@@ -260,8 +274,9 @@ back to one host.
 | bergamot lost or wiped                         | from yuzu, clear slot 2 (`H`, `2`, touch a finger). **Untested upstream** (compile-checked only). If it fails, use the button hold below.                                                  |
 | yuzu's slot broken                             | clear it from bergamot (bergamot's slot stays bound, so fingerprints can stay). Re-pair yuzu. Only if yuzu's is the **last** bound slot, delete the fingerprints first (the one-way door). |
 | key stuck on a slot whose host you can't reach | touch the switch finger. That's what it's for.                                                                                                                                             |
+| only the switch finger enrolled (can't enrol or delete) | button hold (below), re-pair yuzu, then enrol from step 2 in order. |
 | no switch finger, key on an unreachable slot   | button hold (below).                                                                                                                                                                       |
-| all else                                       | **hold the key's button 3 seconds.** Erases both slots and all SSH/OTP/API keys; keeps fingerprints. Re-pair each host. There is no wired recovery: USB-C only charges.                    |
+| all else                                       | **hold the key's button 3 seconds.** Erases both slots, every fingerprint and all SSH/OTP/API keys (seen on key G, 2026-12-19: slot 5 re-enrolled without approval afterwards). Re-pair each host. There is no wired recovery: USB-C only charges.                    |
 | sudo broken on yuzu after a switch             | from the root shell or SSH session you kept open, `nixos-rebuild switch --rollback`. Login is never affected, because `login`, `gdm-password` and the shell's lock stack are untouched.    |
 
 ## The busy menu
