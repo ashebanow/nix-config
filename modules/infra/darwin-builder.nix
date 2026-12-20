@@ -51,7 +51,6 @@ let
     homebrew-core
     homebrew-cask
     determinate
-    mac-app-util
     ;
   system = "aarch64-darwin";
 
@@ -247,7 +246,6 @@ let
             ];
           };
         }
-        mac-app-util.darwinModules.default
         home-manager.darwinModules.home-manager
         {
           home-manager.useGlobalPkgs = true;
@@ -259,11 +257,22 @@ let
                 home.homeDirectory = "/Users/${username}";
                 home.stateVersion = "26.05";
 
-                # targets.darwin.copyApps.enable = false;
+                # Home Manager >= 25.11 defaults targets.darwin.copyApps on
+                # (linkApps is the old, mutually-exclusive alternative).
+                # It rsyncs every .app from home.packages into a real
+                # directory, which is what makes them Spotlight-indexable —
+                # symlinks are not. (mac-app-util used to provide that via
+                # trampolines in ~/Applications/Home Manager Apps; it was
+                # removed because copyApps now does the same job, and its
+                # hardcoded source dir never matched this one.)
+                #
+                # The directory is a subdirectory of ~/Applications on
+                # purpose: copyApps rsyncs with --delete, so pointing it at
+                # "Applications" itself would wipe the non-Nix apps living
+                # there (games, Chrome Apps, etc.).
                 targets.darwin.copyApps.directory = "Applications/HomeManagerApps";
               }
               ../../lib/my-options-module.nix
-              mac-app-util.homeManagerModules.default
 
               # config.my.* is a separate options instance inside this
               # submodule — it does NOT inherit values set only at the
