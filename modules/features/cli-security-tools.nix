@@ -14,13 +14,10 @@ _: {
             bitwarden-cli
             bws # bitwarden-secrets-manager (unfree — needs nixpkgs.config.allowUnfree)
             _1password-cli
-            cfssl
             cosign
             gitleaks
             gnupg
             lego
-            minisign
-            rbw
             trivy
           ])
           # secret-tool, which the dotfiles' ~/.config/shell/secrets.sh uses to

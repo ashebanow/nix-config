@@ -69,13 +69,10 @@ svu svu
 worktrunk worktrunk
 age age
 bitwarden-cli bitwarden-cli
-cfssl cfssl
 cosign cosign
 gitleaks gitleaks
 gnupg gnupg
 lego lego
-minisign minisign
-rbw rbw
 sops sops
 trivy trivy
 aria2 aria2
