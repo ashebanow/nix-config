@@ -1430,8 +1430,9 @@
     # GUI app modules (Home Manager, Darwin hosts). Priority order for
     # macOS apps is nix > Homebrew cask > Mac App Store — these are apps
     # that used to be Homebrew casks but have a real, darwin-buildable
-    # nixpkgs package. Requires mac-app-util (wired in darwin-builder.nix)
-    # for Spotlight/Launchpad to actually see them.
+    # nixpkgs package. Spotlight/Launchpad see them because Home Manager's
+    # targets.darwin.copyApps (on by default since stateVersion 25.11, set
+    # in darwin-builder.nix) copies the .app bundles out of the store.
     guiTerminals = lib.mkOption {
       type = lib.types.bool;
       default = false;
