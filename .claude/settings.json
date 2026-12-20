@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(nix eval *)",
+      "Bash(linear issue view *)",
+      "Bash(chezmoi diff *)",
+      "Bash(chezmoi managed *)",
+      "Bash(chezmoi managed)",
+      "Bash(scutil --get *)",
+      "Bash(brew list *)",
+      "Bash(brew list)"
+    ]
+  }
+}
