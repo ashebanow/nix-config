@@ -98,7 +98,6 @@ lazydocker lazydocker
 overmind overmind
 oxker oxker
 dockutil dockutil
-pinentry-mac pinentry_mac
 xcodes xcodes
 deja deja
 llmfit llmfit

@@ -1374,7 +1374,7 @@
     cliMacOnlyTools = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Enable macOS-specific CLI tools (dockutil, xcodes, pinentry_mac).";
+      description = "Enable macOS-specific CLI tools (dockutil, xcodes).";
     };
     immurokCask = lib.mkOption {
       type = lib.types.bool;

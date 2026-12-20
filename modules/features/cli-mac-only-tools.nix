@@ -14,7 +14,6 @@ _: {
       config = lib.mkIf (config.my.cliMacOnlyTools && pkgs.stdenv.hostPlatform.isDarwin) {
         home.packages = with pkgs; [
           dockutil
-          pinentry_mac
           xcodes
         ];
       };
