@@ -52,7 +52,6 @@ let
         "VK_HERMES"
         "VK_ZED"
         "VK_ZED_DELTA"
-        "VK_RAYCAST"
         "VK_OPENWEBUI"
         "VK_GATE"
         "BIFROST_ADMIN_PASSWORD"

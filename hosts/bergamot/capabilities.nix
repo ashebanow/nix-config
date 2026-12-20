@@ -46,6 +46,5 @@ _: {
   my.guiCoreApps = true;
   my.guiDevApps = true;
   my.guiMediaApps = true;
-  my.guiProductivityApps = true;
   my.guiFonts = true;
 }

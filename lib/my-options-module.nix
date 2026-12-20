@@ -1443,11 +1443,6 @@
       default = false;
       description = "Enable media GUI apps (pinta, vlc-bin, dolphin-emu).";
     };
-    guiProductivityApps = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "Enable productivity/utility GUI apps (raycast, stats, monitorcontrol, betterdisplay, soundsource, mist, postman, utm, temurin-bin).";
-    };
     guiFonts = lib.mkOption {
       type = lib.types.bool;
       default = false;
