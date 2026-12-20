@@ -81,6 +81,10 @@ let
           && !(lib.hasInfix "cp " after);
         msg = "${who}: sudo_local must be written from the declared text by rename, not cp";
       }
+      {
+        ok = lib.hasInfix "sudo-local-filter.sh" after;
+        msg = "${who}: sudo_local must drop lines whose module is missing (sudo-local-filter.sh)";
+      }
     ];
 
   onAssertions =
