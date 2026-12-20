@@ -1387,6 +1387,21 @@
         modules/features/immurok-cask.nix.
       '';
     };
+    tinyStart = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        macOS only: install TinyStart.app into /Applications from the local
+        zip at `tinyStartZip` when it is missing. The app's own updater keeps
+        it current after that. See modules/features/tinystart.nix.
+      '';
+    };
+    tinyStartZip = lib.mkOption {
+      # str, not path: a path would copy the paid zip into the Nix store.
+      type = lib.types.str;
+      default = "/Users/ashebanow/Synced Files/Installers/TinyStart.zip";
+      description = "Absolute path to the TinyStart zip, kept in Resilio's Synced Files.";
+    };
     cliAiTools = lib.mkOption {
       type = lib.types.bool;
       default = false;

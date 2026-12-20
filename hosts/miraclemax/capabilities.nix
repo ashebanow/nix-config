@@ -27,6 +27,10 @@ _: {
   # See modules/features/immurok-cask.nix.
   my.immurokCask = true;
 
+  # TinyStart launcher, unpacked from its zip in Synced Files when missing.
+  # See modules/features/tinystart.nix.
+  my.tinyStart = true;
+
   # No my.rexClient (BOX-340): the Rex app provides both the server and the
   # CLI on macOS, so a Nix-installed copy is redundant — and the Home Manager
   # fragment ignores the flag on Darwin anyway. See modules/features/rex.nix.
