@@ -1431,7 +1431,7 @@
     guiProductivityApps = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Enable productivity/utility GUI apps (raycast, stats, monitorcontrol, betterdisplay, soundsource, mist, postman, utm, temurin-bin).";
+      description = "Enable macOS productivity/utility GUI apps (stats, monitorcontrol, betterdisplay, soundsource, mist, postman, utm, temurin-bin). Vicinae, the launcher that replaced Raycast, is installed by modules/features/vicinae.nix off this flag on Darwin and off a niri session on NixOS.";
     };
     guiFonts = lib.mkOption {
       type = lib.types.bool;
