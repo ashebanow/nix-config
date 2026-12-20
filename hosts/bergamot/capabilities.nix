@@ -30,6 +30,10 @@ _: {
   # See modules/features/tinystart.nix.
   my.tinyStart = true;
 
+  # Drop Down menu bar manager, downloaded from the vendor when missing.
+  # See modules/features/dropdown.nix.
+  my.dropDown = true;
+
   # No my.rexClient (BOX-340): the Rex app provides both the server and the
   # CLI on macOS, so a Nix-installed copy is redundant — and the Home Manager
   # fragment ignores the flag on Darwin anyway. See modules/features/rex.nix.
