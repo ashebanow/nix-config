@@ -1399,7 +1399,7 @@
     tinyStartZip = lib.mkOption {
       # str, not path: a path would copy the paid zip into the Nix store.
       type = lib.types.str;
-      default = "/Users/ashebanow/Synced Files/Installers/TinyStart.zip";
+      default = "/Users/ashebanow/Synced Files/TinyStart.zip";
       description = "Absolute path to the TinyStart zip, kept in Resilio's Synced Files.";
     };
     cliAiTools = lib.mkOption {
