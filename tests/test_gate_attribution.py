@@ -127,7 +127,7 @@ class TestFindLogRow(AttributionTestCase):
 
     def test_anonymous_traffic_does_not_satisfy_a_named_key(self):
         """The whole point: rows exist, but none is attributed. Must not pass."""
-        row = gate._find_log_row(self.base_url, "raycast", timeout=5)
+        row = gate._find_log_row(self.base_url, "zed", timeout=5)
         self.assertIsNone(row)
 
 
@@ -404,7 +404,7 @@ class TestExpectedClients(unittest.TestCase):
         cfg = json.loads(cfg_path.read_text())
         keys = cfg.get("governance", {}).get("virtual_keys", [])
         names = {k.get("name") for k in keys}
-        expected = {"pi", "hermes", "zed", "zed-delta", "raycast", "openwebui", "gate"}
+        expected = {"pi", "hermes", "zed", "zed-delta", "openwebui", "gate"}
         self.assertEqual(
             expected,
             names,

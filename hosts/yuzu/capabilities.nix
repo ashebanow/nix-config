@@ -27,9 +27,9 @@ _: {
   my.rexClient = true;
 
   # Capability flags — enable topical GUI app modules. Apps come from nix on
-  # yuzu (no Homebrew, no Mac App Store). The mac-only flags
-  # (cliMacOnlyTools, guiProductivityApps) are deliberately off: every package
-  # in those modules is macOS-only.
+  # yuzu (no Homebrew, no Mac App Store). The mac-only flag
+  # (cliMacOnlyTools) is deliberately off: every package in that module is
+  # macOS-only.
   my.guiTerminals = true;
   my.guiCommunication = true;
   my.guiCoreApps = true;
