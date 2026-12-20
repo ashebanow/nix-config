@@ -26,6 +26,13 @@
 #     file being right before any cask is installed or removed (see
 #     modules/features/immurok-cask.nix).
 #
+# A declared line whose module is an absolute path that does not exist yet is
+# left out of the written file, with a warning (sudo-local-filter.sh). macOS's
+# PAM refuses to start sudo at all when a module is missing, and on a Mac's
+# first switch with my.immurokCask the cask's pam_immurok.so is installed only
+# after this step, by the homebrew step, which itself runs sudo. The next
+# switch writes the full declared text.
+#
 # This is the one place these hosts write a file outside a package list. It
 # is on for every Mac, not gated on a feature. Otherwise turning a feature off
 # would hand the file back to nix-darwin's symlink, and nix-darwin's /etc
@@ -59,11 +66,13 @@ _: {
       system.activationScripts.etc.text = lib.mkAfter ''
         # /etc/pam.d/sudo_local as a regular file (modules/infra/darwin-sudo-local.nix).
         # Write a temp file beside it, then rename over it: rename replaces a
-        # symlink instead of writing through it into /nix/store.
+        # symlink instead of writing through it into /nix/store. Lines whose
+        # module file is missing are dropped (sudo-local-filter.sh), because
+        # one missing module makes PAM refuse every sudo.
         printf >&2 'writing /etc/pam.d/sudo_local...\n'
         sudoLocalTmp=$(/usr/bin/mktemp /etc/pam.d/.sudo_local.XXXXXX)
         if ! {
-          printf '%s' ${lib.escapeShellArg text} > "$sudoLocalTmp" &&
+          printf '%s' ${lib.escapeShellArg text} | /bin/bash ${./sudo-local-filter.sh} > "$sudoLocalTmp" &&
           /usr/sbin/chown root:wheel "$sudoLocalTmp" &&
           /bin/chmod 444 "$sudoLocalTmp" &&
           /bin/mv -f "$sudoLocalTmp" /etc/pam.d/sudo_local
