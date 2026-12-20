@@ -1402,6 +1402,20 @@
       default = "/Users/ashebanow/Synced Files/TinyStart.zip";
       description = "Absolute path to the TinyStart zip, kept in Resilio's Synced Files.";
     };
+    dropDown = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        macOS only: install the Drop Down menu bar manager into /Applications
+        from the vendor DMG when it is missing. The app's own updater keeps
+        it current after that. See modules/features/dropdown.nix.
+      '';
+    };
+    dropDownDmgUrl = lib.mkOption {
+      type = lib.types.str;
+      default = "https://updates.getdropdown.app/DropDown-0.9.8-12.dmg";
+      description = "Vendor DMG used for the first install only; later versions come from the app's updater.";
+    };
     cliAiTools = lib.mkOption {
       type = lib.types.bool;
       default = false;
