@@ -57,12 +57,14 @@ _: {
   my.gamingWinePrefixes = [ "yuzu" ];
 
   # Desktop session model. It lives here rather than in configuration.nix
-  # because the niri session is configured by a Home Manager module, and Home
-  # Manager evaluates its own `config.my` (see the file header and CONTEXT.md).
+  # because the niri and umbriel sessions are configured by Home Manager
+  # modules, and Home Manager evaluates its own `config.my` (see the file header
+  # and CONTEXT.md). umbriel brings Noctalia as its shell (docs/adr/0010).
   # niri is the default session; GNOME stays installed and selectable as the
   # emergency session (docs/adr/0003).
   my.desktopSessions = [
     "niri"
+    "umbriel"
     "gnome"
   ];
   my.desktopDefaultSession = "niri";
@@ -80,8 +82,8 @@ _: {
 
   # The shell drawn on top of niri. One master switch, and each shell's module
   # enables itself when it matches — see lib/my-options-module.nix and
-  # docs/adr/0004. Values: "dank" (DankMaterialShell), "noctalia",
-  # or null for a bare niri session. Do not enable two: they
-  # would both claim org.freedesktop.Notifications and both draw a bar.
+  # docs/adr/0004. Values: "dank" (Dux Shell, formerly
+  # DankMaterialShell) or null for a bare niri session. It does not affect the
+  # umbriel session, whose shell is always Noctalia.
   my.desktopShell = "dank";
 }

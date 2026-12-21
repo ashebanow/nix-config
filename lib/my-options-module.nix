@@ -1198,6 +1198,7 @@
         lib.types.enum [
           "gnome"
           "niri"
+          "umbriel"
         ]
       );
       default = [ ];
@@ -1208,8 +1209,8 @@
         may offer several sessions and start one of them.
 
         Set in the host's capabilities.nix, not configuration.nix: the niri
-        session is configured by a Home Manager module, and Home Manager
-        evaluates its own `config.my` instance (see CONTEXT.md).
+        and umbriel sessions are configured by Home Manager modules, and Home
+        Manager evaluates its own `config.my` instance (see CONTEXT.md).
       '';
     };
     # Location for desktop-shell weather/widgets. Optional; a host that leaves
@@ -1252,6 +1253,7 @@
       type = lib.types.enum [
         "gnome"
         "niri"
+        "umbriel"
       ];
       default = "gnome";
       description = ''
@@ -1261,12 +1263,14 @@
     };
     # ── Shell on top of the niri session ────────────────────────────────
     #
-    # One master switch, not three booleans. `desktopShell` names the shell the
-    # host installs and starts; each shell's module (dank-material-shell.nix,
-    # noctalia.nix) enables itself when this equals its own
-    # name, so the choice is exclusive by construction — two shells would both
-    # claim org.freedesktop.Notifications and both draw a bar. See
-    # docs/adr/0004.
+    # One master switch, not a boolean per shell. `desktopShell` names the shell
+    # the niri session starts; the shell's module (dank-material-shell.nix)
+    # enables itself when this equals its own name, so the choice is exclusive
+    # by construction — two shells in one session would both claim
+    # org.freedesktop.Notifications and both draw a bar. See docs/adr/0004.
+    #
+    # Noctalia is not a value here: it is the shell of the umbriel session and
+    # comes with it (docs/adr/0010).
     #
     # `null` means "no shell": the compositor runs bare. That is a real choice
     # (a niri-only debug session), so it is not an error.
@@ -1274,11 +1278,10 @@
       type = lib.types.nullOr (
         lib.types.enum [
           "dank"
-          "noctalia"
         ]
       );
       default = null;
-      example = "noctalia";
+      example = "dank";
       description = ''
         The desktop shell drawn on top of the niri session: bar, launcher,
         notifications, clipboard, lock screen and OSD. A shell is not a
@@ -1300,12 +1303,6 @@
       type = lib.types.bool;
       readOnly = true;
       default = config.my.desktopShell == "dank";
-      description = "Derived from `desktopShell`; do not set.";
-    };
-    desktopShellIsNoctalia = lib.mkOption {
-      type = lib.types.bool;
-      readOnly = true;
-      default = config.my.desktopShell == "noctalia";
       description = "Derived from `desktopShell`; do not set.";
     };
 
