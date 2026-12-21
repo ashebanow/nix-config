@@ -119,6 +119,19 @@ in
     postPatch = ''
       substituteInPlace crates/immurok-daemon/src/ble.rs \
         --replace-fail 'Command::new("python3")' 'Command::new("${helperPython.interpreter}")'
+
+      # Reconnect within seconds after a host switch (BOX-459). Upstream
+      # retries Device.Connect every 8s, doubling to 60s, which is tuned
+      # for a key going out of range. On a dual-host key a switch back to
+      # yuzu is routine, and the light stays dark for the whole retry wait,
+      # so a second touch sends the key back to slot 2. Upstream's reason
+      # for the slow schedule is Intel controllers wedging across
+      # suspend-then-hibernate; the daemon already makes no connect
+      # attempts while suspending, and yuzu does not hibernate. Revert these
+      # two lines if Bluetooth stops coming back after resume.
+      substituteInPlace crates/immurok-common/src/protocol.rs \
+        --replace-fail 'BLE_ACTIVE_RECONNECT_INTERVAL_SECS: u64 = 8;' 'BLE_ACTIVE_RECONNECT_INTERVAL_SECS: u64 = 2;' \
+        --replace-fail 'BLE_ACTIVE_RECONNECT_MAX_SECS: u64 = 60;' 'BLE_ACTIVE_RECONNECT_MAX_SECS: u64 = 5;'
     '';
 
     postInstall = ''

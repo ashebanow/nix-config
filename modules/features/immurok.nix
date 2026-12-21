@@ -75,6 +75,33 @@
 #   login         already carries an early password rule and the GNOME keyring
 #                 rule; a bad hook there makes the machine unloggable.
 #
+# sudo itself must ask. base.nix makes wheel passwordless (mkDefault), and a
+# NOPASSWD sudoers rule means sudo never runs the auth stack, so the finger
+# rule would sit there unused: that was yuzu until BOX-385's step 5 caught it.
+# So my.immurokPam sets wheelNeedsPassword, and an assertion refuses a host
+# that forces it back off.
+#
+# sudo asks for a finger only at the desk. A finger prompt is useless to someone
+# working from another machine, and it makes them wait 40s (or press a key) for
+# the password. So a gate rule (pam_exec) runs just before the finger rule and
+# skips it unless sudo was started locally. "Local" is decided from sudo's
+# cgroup and must be proven, because the remote ways in do not look alike:
+#
+#   desktop apps, local terminals   user@<uid>.service            finger
+#   console login                   session scope with a seat     finger
+#   ssh, Tailscale SSH              session scope without a seat  password
+#   Rex terminals                   rex.service, no session       password
+#
+# A Rex terminal gets the password even when used at the desk: the same
+# terminal can be attached from anywhere, and its cgroup does not say from
+# where. Rex itself knows which client owns it; asking it is BOX-463, for when
+# the Rex Linux client is used on yuzu.
+# The gate is a convenience, not a security boundary: if it fails for any
+# reason, the password is asked for.
+#
+# polkit-1 has no gate: its stack runs in polkit's agent helper, a system
+# service whose cgroup says nothing about who asked.
+#
 # So every failure mode is "sudo / admin prompts stop working", never "cannot
 # log in". Recovery: a root shell or SSH session, `nixos-rebuild switch
 # --rollback`. Two checks pin it: the assertions below (a password rule
@@ -136,10 +163,16 @@
       #   sudo      a terminal, so the escape exists: upstream's 40s stands.
       #   polkit-1  never a terminal — the stack runs in polkit's agent helper,
       #             a system service, whichever agent (DMS's dialog, pkexec's
-      #             or systemctl's text agent) is asking. The dialog shows no
-      #             password field until the module returns, so with the key
-      #             in range and no touch it would sit blank for 40s. 10s is
-      #             time to notice the LED and touch.
+      #             or systemctl's text agent) is asking. DMS's dialog shows
+      #             its password field at once, but the password is only
+      #             asked for once the module returns: a typed password plus
+      #             Enter still waits out the window. So the window is a
+      #             trade-off. 20s was tried on yuzu (2026-12-19) and the
+      #             password wait felt worse than a tight touch window, so
+      #             it is back to 10s. It also sets how long a dismissed dialog
+      #             keeps the daemon busy: the helper waits on after the
+      #             dialog closes, and a new pkexec inside that window gets
+      #             BUSY and goes straight to the password.
       #
       # A key out of range costs nothing either way: the daemon answers
       # NOT_CONNECTED at once.
@@ -147,6 +180,24 @@
         sudo = [ ];
         "polkit-1" = [ "timeout=10" ];
       };
+
+      # Succeeds only if the calling sudo was started at the desk (see the
+      # header). pam_exec runs it in sudo's own cgroup with an empty
+      # environment, so: absolute paths and bash builtins only.
+      localGate = pkgs.writeShellScript "immurok-sudo-is-local" ''
+        IFS= read -r cgroup < /proc/self/cgroup || exit 1
+        case "$cgroup" in
+          0::/user.slice/user-*.slice/user@*.service/*) exit 0 ;;
+          0::/user.slice/user-*.slice/session-*.scope*) ;;
+          *) exit 1 ;;
+        esac
+        session="''${cgroup#*/session-}"
+        session="''${session%%.scope*}"
+        while IFS= read -r line; do
+          case "$line" in SEAT=?*) exit 0 ;; esac
+        done < "/run/systemd/sessions/$session"
+        exit 1
+      '';
 
       authRules = svc: config.security.pam.services.${svc}.rules.auth;
     in
@@ -240,6 +291,7 @@
         })
 
         (lib.mkIf cfg.immurokPam {
+          security.sudo.wheelNeedsPassword = true;
           security.pam.services = lib.mapAttrs (svc: args: {
             rules.auth.immurok = {
               order = (authRules svc).unix.order - 10;
@@ -250,11 +302,29 @@
           }) pamArgs;
         })
 
+        (lib.mkIf cfg.immurokPam {
+          # `default=1` skips exactly one rule, so this must stay directly
+          # before the finger rule (pinned by lib/tests/pam-contract.nix).
+          security.pam.services.sudo.rules.auth.immurok-local = {
+            order = (authRules "sudo").immurok.order - 1;
+            control = "[success=ignore default=1]";
+            modulePath = "${config.security.pam.package}/lib/security/pam_exec.so";
+            args = [
+              "quiet"
+              "${localGate}"
+            ];
+          };
+        })
+
         {
           assertions = [
             {
               assertion = cfg.immurokPam -> cfg.immurok;
               message = "my.immurokPam needs my.immurok: the PAM rule would reference pam_immurok.so with no daemon behind its socket.";
+            }
+            {
+              assertion = cfg.immurokPam -> config.security.sudo.wheelNeedsPassword;
+              message = "my.immurokPam: security.sudo.wheelNeedsPassword is false, so sudo never runs its auth stack and neither the finger nor the password is ever asked for.";
             }
           ]
           ++ lib.optionals cfg.immurokPam (
