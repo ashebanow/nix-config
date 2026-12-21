@@ -180,9 +180,10 @@ session open while you do it.** If sudo breaks, that session runs
 | `sudo -k; sudo true`, touch the right index        | succeeds without a password                                                                      |
 | `sudo -k; sudo true`, press any key at the prompt  | the password prompt appears                                                                      |
 | `sudo -k; sudo true` with key G switched to slot 2 | a short wait, then the password prompt                                                           |
+| `sudo -k; sudo true` over ssh or in a Rex terminal | the password prompt at once; no finger is asked for                                              |
 | a polkit dialog (e.g. `pkexec true`), touch        | succeeds                                                                                         |
 | the same dialog, key away                          | the password works                                                                               |
-| the same dialog, key in range, don't touch         | the password field appears after ~10s (polkit-1's `timeout=10`; a dialog has no keypress escape) |
+| the same dialog, key in range, don't touch         | the password is accepted after ~10s (polkit-1's `timeout=10`; a dialog has no keypress escape). The field shows at once, but a typed password waits for the window to end |
 
 **On bergamot — 6. Install.** `my.immurokCask` is already on, so a
 `just switch` installs it. Open the immurok app.

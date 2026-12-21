@@ -14,6 +14,8 @@
 #     still works and still rejects a wrong one — the lockout property;
 #   - a socket directory an ordinary user could have planted is refused, so
 #     a forged "OK" never authenticates — the trust boundary;
+#   - sudo from an ssh-like session or a service such as Rex never asks for a
+#     finger and goes straight to the password;
 #   - with the real daemon running and no key in range, sudo still takes the
 #     password promptly.
 #
@@ -57,28 +59,35 @@ in
 pkgs.testers.runNixOSTest {
   name = "immurok-pam";
 
-  nodes.machine = {
-    imports = [
-      ../my-options-module.nix
-      immurokModule
-    ];
-    my = {
-      hostName = "machine";
-      immurok = true;
-      immurokPam = true;
+  nodes.machine =
+    { lib, ... }:
+    {
+      imports = [
+        ../my-options-module.nix
+        immurokModule
+      ];
+      my = {
+        hostName = "machine";
+        immurok = true;
+        immurokPam = true;
+      };
+      # yuzu gets polkit and the setuid pkexec from its desktop; this minimal
+      # node must ask for both.
+      security.polkit = {
+        enable = true;
+        enablePkexecWrapper = true;
+      };
+      # As base.nix does on every host: the module must turn this back on, or
+      # sudo never asks and the wrong-password subtests below go green-for-red.
+      security.sudo.wheelNeedsPassword = lib.mkDefault false;
+      users.users.alice = {
+        isNormalUser = true;
+        extraGroups = [ "wheel" ];
+        # A user manager without a graphical login: what desktop apps run under.
+        linger = true;
+        inherit password;
+      };
     };
-    # yuzu gets polkit and the setuid pkexec from its desktop; this minimal
-    # node must ask for both.
-    security.polkit = {
-      enable = true;
-      enablePkexecWrapper = true;
-    };
-    users.users.alice = {
-      isNormalUser = true;
-      extraGroups = [ "wheel" ];
-      inherit password;
-    };
-  };
 
   testScript = ''
     LOG = "/run/immurok/requests.log"
@@ -99,11 +108,25 @@ pkgs.testers.runNixOSTest {
             "rm -f /run/immurok/pam.sock",
         )
 
-    def sudo(pw):
+    def sudo_cmd(pw):
         # -k: never reuse a cached timestamp; -S: password from stdin. The
         # outer timeout turns a hang (the module waiting on nothing) into a
         # failure instead of a stuck test.
-        return f"su alice -c 'echo {pw} | timeout 20 sudo -S -k true'"
+        return f"echo {pw} | timeout 20 /run/wrappers/bin/sudo -S -k true"
+
+    def sudo(pw):
+        # At the desk: under alice's user manager, like a local terminal.
+        return ("su alice -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) "
+                f"systemd-run --user -q --wait --pipe bash -c \"{sudo_cmd(pw)}\"'")
+
+    def sudo_service(pw):
+        # In a system service with no login session, like a Rex terminal.
+        return f"su alice -c '{sudo_cmd(pw)}'"
+
+    def seatless(cmd):
+        # In a login session without a seat, like ssh.
+        return ("systemd-run -q --wait --pipe --uid=alice -p PAMName=login "
+                f"/run/current-system/sw/bin/bash -c '{cmd}'")
 
     def pkexec():
         # pkexec starts its text agent only on a terminal, and polkitd only
@@ -115,12 +138,21 @@ pkgs.testers.runNixOSTest {
                 "'/run/wrappers/bin/pkexec /run/current-system/sw/bin/true; exit $?' </dev/null")
 
     machine.wait_for_unit("multi-user.target")
+    machine.wait_until_succeeds("systemctl is-active user@$(id -u alice).service")
 
     with subtest("a finger satisfies sudo without the password"):
         fake("OK")
         machine.succeed(sudo("wrong-password"))
         # The daemon keys its per-service toggles and owner check on these.
         machine.succeed(f"grep -Fx 'AUTH:alice:sudo:hints' {LOG}")
+
+    with subtest("remote sudo skips the finger and takes the password"):
+        machine.succeed(seatless("cat /proc/self/cgroup") + " | grep -E '/session-[^/]+[.]scope'")
+        fake("OK")
+        for remote in (sudo_service, lambda pw: seatless(sudo_cmd(pw))):
+            machine.fail(remote("wrong-password"))
+            machine.succeed(remote("${password}"))
+        machine.fail(f"test -e {LOG}")  # the daemon was never asked
 
     with subtest("a finger satisfies polkit-1 inside the sandboxed agent helper"):
         # Asserted on the PAM transaction, not on pkexec's exit: after PAM

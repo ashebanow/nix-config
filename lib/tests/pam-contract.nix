@@ -103,6 +103,23 @@ let
     (check (!(mentions pamOn svc)) "${svc}: must not reference ${module} (deliberately untouched)")
   ];
 
+  # sudo's local-only gate skips exactly one rule, so it must sit directly
+  # before the finger rule: anywhere else it would skip the password instead.
+  gateChecks =
+    let
+      ls = authLines (pamText pamOn "sudo");
+      iGate = indexOf "immurok-sudo-is-local" ls;
+      iImmurok = indexOf module ls;
+    in
+    [
+      (check (
+        iGate != null && iImmurok != null && iGate + 1 == iImmurok
+      ) "sudo: the local-only gate must come directly before ${module}")
+      (check (
+        iGate != null && lib.hasInfix "[success=ignore default=1]" (builtins.elemAt ls iGate)
+      ) "sudo: the local-only gate must skip one rule on failure and grant nothing on success")
+    ];
+
   # With the flag off, no rendered PAM service anywhere mentions the module.
   offChecks =
     let
@@ -115,7 +132,10 @@ let
     ];
 
   assertions =
-    lib.concatMap editedChecks edited ++ lib.concatMap untouchedChecks untouched ++ offChecks;
+    lib.concatMap editedChecks edited
+    ++ lib.concatMap untouchedChecks untouched
+    ++ gateChecks
+    ++ offChecks;
   failed = builtins.filter (a: !a.ok) assertions;
 in
 if failed == [ ] then
