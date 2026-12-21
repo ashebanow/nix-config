@@ -81,6 +81,25 @@
 # So my.immurokPam sets wheelNeedsPassword, and an assertion refuses a host
 # that forces it back off.
 #
+# sudo asks for a finger only at the desk. A finger prompt is useless to someone
+# working from another machine, and it makes them wait 40s (or press a key) for
+# the password. So a gate rule (pam_exec) runs just before the finger rule and
+# skips it unless sudo was started locally. "Local" is decided from sudo's
+# cgroup and must be proven, because the remote ways in do not look alike:
+#
+#   desktop apps, local terminals   user@<uid>.service            finger
+#   console login                   session scope with a seat     finger
+#   ssh, Tailscale SSH              session scope without a seat  password
+#   Rex terminals                   rex.service, no session       password
+#
+# A Rex terminal gets the password even when opened at the desk: the same
+# terminal can be attached from anywhere, and nothing in it says from where.
+# The gate is a convenience, not a security boundary: if it fails for any
+# reason, the password is asked for.
+#
+# polkit-1 has no gate: its stack runs in polkit's agent helper, a system
+# service whose cgroup says nothing about who asked.
+#
 # So every failure mode is "sudo / admin prompts stop working", never "cannot
 # log in". Recovery: a root shell or SSH session, `nixos-rebuild switch
 # --rollback`. Two checks pin it: the assertions below (a password rule
@@ -159,6 +178,24 @@
         sudo = [ ];
         "polkit-1" = [ "timeout=10" ];
       };
+
+      # Succeeds only if the calling sudo was started at the desk (see the
+      # header). pam_exec runs it in sudo's own cgroup with an empty
+      # environment, so: absolute paths and bash builtins only.
+      localGate = pkgs.writeShellScript "immurok-sudo-is-local" ''
+        IFS= read -r cgroup < /proc/self/cgroup || exit 1
+        case "$cgroup" in
+          0::/user.slice/user-*.slice/user@*.service/*) exit 0 ;;
+          0::/user.slice/user-*.slice/session-*.scope*) ;;
+          *) exit 1 ;;
+        esac
+        session="''${cgroup#*/session-}"
+        session="''${session%%.scope*}"
+        while IFS= read -r line; do
+          case "$line" in SEAT=?*) exit 0 ;; esac
+        done < "/run/systemd/sessions/$session"
+        exit 1
+      '';
 
       authRules = svc: config.security.pam.services.${svc}.rules.auth;
     in
@@ -261,6 +298,20 @@
               inherit args;
             };
           }) pamArgs;
+        })
+
+        (lib.mkIf cfg.immurokPam {
+          # `default=1` skips exactly one rule, so this must stay directly
+          # before the finger rule (pinned by lib/tests/pam-contract.nix).
+          security.pam.services.sudo.rules.auth.immurok-local = {
+            order = (authRules "sudo").immurok.order - 1;
+            control = "[success=ignore default=1]";
+            modulePath = "${config.security.pam.package}/lib/security/pam_exec.so";
+            args = [
+              "quiet"
+              "${localGate}"
+            ];
+          };
         })
 
         {
