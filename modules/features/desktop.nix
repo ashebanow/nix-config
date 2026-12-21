@@ -1,9 +1,9 @@
 # Desktop feature — common plumbing for a host with a graphical session, and
 # the single place that decides the display manager and which sessions the host
 # offers. Session-specific configuration lives in its own module (gnome.nix,
-# niri.nix); the shell drawn on top of a session is `my.desktopShell` and has
-# its own module per shell (dank-material-shell.nix, noctalia.nix),
-# because a shell is not a session and only one may be active.
+# niri.nix, umbriel.nix). A shell is not a session and has its own module: the
+# niri session's is chosen by `my.desktopShell` (dank-material-shell.nix), the
+# umbriel session's is always Noctalia (noctalia.nix, docs/adr/0010).
 #
 # The sessions themselves are data: my.desktopSessions and
 # my.desktopDefaultSession, set in hosts/<host>/capabilities.nix so the Home
@@ -50,15 +50,14 @@ _: {
               message = "my.desktopSessions is set but my.desktop is false — the session plumbing is gated on my.desktop.";
             }
             {
-              # A shell needs a compositor to draw on. Every shell here is written
-              # against niri, so selecting one without niri in the session list is
-              # a build error rather than a session that starts with no bar.
+              # A shell needs a compositor to draw on. my.desktopShell picks the
+              # niri session's shell, so selecting one without niri in the session
+              # list is a build error rather than a shell that never starts.
               assertion = config.my.desktopShell != null -> lib.elem "niri" config.my.desktopSessions;
               message = ''
                 my.desktopShell is "${toString config.my.desktopShell}" but niri is not in
                 my.desktopSessions (${lib.concatStringsSep ", " config.my.desktopSessions}).
-                Every shell in this config draws on the niri session; add "niri" or clear
-                my.desktopShell.
+                my.desktopShell draws on the niri session; add "niri" or clear it.
               '';
             }
           ];
@@ -67,9 +66,9 @@ _: {
           # ── Display manager and sessions ──────────────────────────────
           # GDM is the display manager for every desktop here, whatever sessions
           # the host offers: it is the supported way to start GNOME, which is the
-          # emergency session (docs/adr/0003). The compositor's own module
-          # (niri.nix) adds niri to displayManager.sessionPackages via
-          # programs.niri; gnome.nix tunes GNOME once it is on.
+          # emergency session (docs/adr/0003). Each compositor's own module
+          # (niri.nix, umbriel.nix) adds it to displayManager.sessionPackages via
+          # programs.<compositor>; gnome.nix tunes GNOME once it is on.
           services.displayManager.gdm.enable = true;
           services.desktopManager.gnome.enable = lib.elem "gnome" config.my.desktopSessions;
           services.displayManager.defaultSession = config.my.desktopDefaultSession;

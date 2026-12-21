@@ -1,5 +1,6 @@
-# Noctalia v5 — the alternative shell for the niri session, selected with
-# `my.desktopShell = "noctalia"`.
+# Noctalia v5 — the shell of the umbriel session. It comes with that session
+# rather than being selected: listing "umbriel" in `my.desktopSessions` turns it
+# on, and umbriel.nix starts it (docs/adr/0010).
 #
 # Noctalia v5 is *not* the v4 Quickshell shell. It is a C++23 native Wayland
 # client that draws its own layer surfaces and implements its own feature set,
@@ -38,7 +39,7 @@
       # (and whose derivations are the ones the Noctalia cache serves).
       imports = [ inputs.noctalia.nixosModules.default ];
 
-      config = lib.mkIf config.my.desktopShellIsNoctalia {
+      config = lib.mkIf (config.my.desktop && lib.elem "umbriel" config.my.desktopSessions) {
         programs.noctalia = {
           enable = true;
 
@@ -95,103 +96,19 @@
     {
       lib,
       config,
-      pkgs,
       ...
     }:
     {
       imports = [ inputs.noctalia.homeModules.default ];
 
-      config = lib.mkIf config.my.desktopShellIsNoctalia {
-        programs.noctalia = {
-          enable = true;
-
-          # The Home Manager module's `systemd.enable` keys off
-          # `wayland.systemd.target` (a HOME MANAGER option), not
-          # `graphical-session.target` — the two are different things. Home
-          # Manager's wayland module defines that target, and niri's session
-          # reaches it; leaving it unset would make the unit start at a target
-          # nothing reaches.
-          systemd.enable = true;
-
-          # theme/wallpaper are the keys upstream's own docs example sets, so they
-          # are verified against the schema. Everything else is left to Noctalia's
-          # GUI: `settings` writes a real declarative config.toml, so the GUI's
-          # changes are overwritten on the next switch — which is the opposite of
-          # DMS's arrangement, and is why this config is deliberately minimal
-          # rather than a full transcription of the defaults.
-          settings = {
-            theme = {
-              mode = "dark";
-              source = "builtin";
-              builtin = "Catppuccin";
-            };
-          };
-
-          # `checkConfig = true` (the default) runs `noctalia config validate` in
-          # a build step, which forces building the C++23 package — defeating the
-          # point of pinning the cache branch in flake.nix. The settings above are
-          # three literal keys from the docs, so build-time validation buys
-          # nothing that a failed start would not report more cheaply.
-          checkConfig = false;
-        };
-
-        # Noctalia draws its own wallpaper layer, so no swaybg/hyprpaper is
-        # needed. What it does need from the *host* is a place to put wallpapers
-        # and the icon theme the session already ships.
-        home.packages = with pkgs; [
-          xdg-utils # `xdg-open` for launcher results and notification actions
-          ddcutil # external-monitor brightness (see the NixOS half)
-        ];
-        # ── niri integration ─────────────────────────────────────────────
-        # Noctalia's own niri page, in full. Noctalia does not spawn itself: the
-        # compositor must, and `spawn-at-startup` is upstream's recommended path
-        # (their systemd service exists too, but the docs rank compositor
-        # autostart first, and it is the one that cannot race the Wayland socket).
-        wayland.windowManager.niri.extraConfig = ''
-          spawn-at-startup "noctalia"
-
-          // The settings window is an ordinary window; float it at its design
-          // size instead of letting niri tile it into a column.
-          window-rule {
-              match app-id="dev.noctalia.Noctalia"
-              open-floating true
-              default-column-width { fixed 1080; }
-              default-window-height { fixed 920; }
-          }
-
-          // Option 1 from Noctalia's wallpaper page (blurred overview backdrop):
-          // Noctalia publishes a dedicated blurred-and-tinted copy of the
-          // wallpaper on `noctalia-backdrop`, and it belongs inside niri's
-          // overview backdrop. This requires [niri/backdrop] to stay *enabled* in
-          // Noctalia's own config — the other two upstream options need it off.
-          layer-rule {
-              match namespace="^noctalia-backdrop"
-              place-within-backdrop true
-          }
-
-          binds {
-              Mod+Space { spawn-sh "noctalia msg panel-toggle launcher"; }
-              Mod+S { spawn-sh "noctalia msg panel-toggle control-center"; }
-              Mod+Comma { spawn-sh "noctalia msg settings-toggle"; }
-              Alt+Tab { spawn-sh "noctalia msg window-switcher hold"; }
-
-              // Screenshots are Noctalia's own (wlr-screencopy) — no grim/slurp.
-              // These override niri's upstream Print binding via niri.nix's
-              // ordering (extraConfig comes last).
-              Print { spawn-sh "noctalia msg screenshot-region"; }
-              Shift+Print { spawn-sh "noctalia msg screenshot-region"; }
-
-              // Noctalia owns the OSD, so volume and brightness go through it
-              // rather than to raw pactl/brightnessctl — the keys are the same
-              // XF86 names niri's default config binds, redeclared here so the
-              // OSD appears.
-              XF86AudioRaiseVolume { spawn-sh "noctalia msg volume-up"; }
-              XF86AudioLowerVolume { spawn-sh "noctalia msg volume-down"; }
-              XF86AudioMute { spawn-sh "noctalia msg volume-mute"; }
-              XF86MonBrightnessUp { spawn-sh "noctalia msg brightness-up"; }
-              XF86MonBrightnessDown { spawn-sh "noctalia msg brightness-down"; }
-          }
-        '';
+      # Gated on the session list alone: my.desktop is always false in Home
+      # Manager scope (see niri.nix and CONTEXT.md).
+      config = lib.mkIf (lib.elem "umbriel" config.my.desktopSessions) {
+        # No `settings`, on purpose: with none, the module writes no config.toml
+        # and Noctalia runs on its own defaults plus whatever its Settings window
+        # saves to ~/.local/state/noctalia/settings.toml. No `systemd.enable`
+        # either — umbriel's autostart launches it.
+        programs.noctalia.enable = true;
       };
     };
 }

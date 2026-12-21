@@ -28,7 +28,7 @@ _Avoid_: system scope, user scope.
 
 **session**:
 One selectable entry at the login screen that starts a graphical session, named
-by its compositor or desktop environment (`niri`, `gnome`).
+by its compositor or desktop environment (`niri`, `umbriel`, `gnome`).
 _Avoid_: desktop, DE, WM.
 
 **default session**:
@@ -43,14 +43,15 @@ _Avoid_: desktop.
 
 **compositor**:
 A Wayland compositor: windows, inputs and outputs, with no shell or status bar
-of its own — niri on these hosts.
+of its own — niri and umbriel on these hosts.
 _Avoid_: window manager, WM.
 
 **shell**:
 The layer drawn on top of a compositor — bar, launcher, notifications,
-clipboard, lock screen, OSD. Selected by `my.desktopShell`
-(`"dank"`, `"noctalia"`, or `null` for a bare compositor);
-exactly one at a time, because they all claim the same D-Bus names. Each shell
+clipboard, lock screen, OSD. The niri session's is selected by `my.desktopShell`
+(`"dank"`, or `null` for a bare compositor); the umbriel session's is always
+Noctalia. Exactly one runs per session, because they all claim the same D-Bus
+names. Each shell
 has its own module under `modules/features/`, and that module — not the
 compositor's — installs the optional dependencies its features call out to.
 _Avoid_: desktop, bar, DE.

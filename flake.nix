@@ -74,8 +74,8 @@
       inputs.nixpkgs.follows = "dms/nixpkgs";
     };
 
-    # Noctalia v5 — an alternative shell on the same niri session (see
-    # docs/adr/0004). Three things here need explaining:
+    # Noctalia v5 — the shell of the umbriel session (see docs/adr/0010).
+    # Three things here need explaining:
     #
     # * `cachix` rather than `main`. Noctalia is C++23; without its cache you
     #   compile the whole shell on every bump. The `cachix` branch tracks the
@@ -95,6 +95,14 @@
     noctalia = {
       url = "github:noctalia-dev/noctalia/cachix";
     };
+
+    # Umbriel — Noctalia's own wlroots compositor, and yuzu's second session
+    # (docs/adr/0010). `cachix` branch and NO `inputs.nixpkgs.follows`, for
+    # exactly the reasons given for noctalia above. nixpkgs also has
+    # `pkgs.umbriel`; the flake keeps compositor and shell on one release
+    # cadence, since each speaks protocols the other defines. Bump together:
+    # `nix flake update umbriel noctalia`.
+    umbriel.url = "github:noctalia-dev/umbriel/cachix";
 
     # Rex — the terminal multiplexer. Prebuilt binaries for x86_64-linux,
     # aarch64-linux and aarch64-darwin, with a NixOS module (runs the server

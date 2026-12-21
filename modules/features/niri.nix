@@ -4,15 +4,14 @@
 #
 # niri is a compositor, not a desktop environment: there is no bar, launcher or
 # notification daemon here. That layer is the *shell*, and which shell is
-# installed is `my.desktopShell` (see docs/adr/0004):
-#
-#   dank-material-shell.nix   modules/features/dank-material-shell.nix
-#   noctalia.nix              modules/features/noctalia.nix
+# installed is `my.desktopShell` (see docs/adr/0004) — currently only Dux Shell,
+# in modules/features/dank-material-shell.nix. Noctalia belongs to the umbriel
+# session instead (umbriel.nix, docs/adr/0010).
 #
 # Everything shell-specific — its packages, its screenshot/clipboard/media
 # tooling, its niri layer-rules and includes — lives in that shell's own module
 # and is merged into `wayland.windowManager.niri.extraConfig` there. This file
-# deliberately knows nothing about any of them, so adding a fourth shell is a
+# deliberately knows nothing about any of them, so adding another shell is a
 # new file and one enum value, not an edit here.
 #
 # programs.niri (NixOS) already wires displayManager.sessionPackages, the niri
@@ -49,8 +48,7 @@
       # in this scope it is always false (see CONTEXT.md).
       config = lib.mkIf (lib.elem "niri" config.my.desktopSessions) {
         # Packages every session needs regardless of which shell draws on it.
-        # The shell modules add their own on top (e.g. Noctalia needs almost
-        # nothing because its screenshots/clipboard/OSD are built in, while
+        # The shell modules add their own on top.
         home.packages = with pkgs; [
           brightnessctl # XF86MonBrightness keys — a sysfs tool, shell-agnostic
           gruvbox-plus-icons # the session icon theme, paired with the GDM gruvbox theme

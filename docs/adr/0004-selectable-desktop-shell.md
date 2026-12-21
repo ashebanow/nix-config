@@ -1,6 +1,7 @@
 # Selectable desktop shells for the niri session, behind one master switch
 
-Status: accepted (2026-10-17)
+Status: accepted (2026-10-17); amended by ADR 0010 (2026-12-20) — Noctalia is no
+longer a `my.desktopShell` value, it is the shell of the umbriel session
 
 yuzu's niri session had exactly one shell wired in — DankMaterialShell, chosen
 by `my.dankMaterialShell`, a bare boolean. Trying another shell meant editing
