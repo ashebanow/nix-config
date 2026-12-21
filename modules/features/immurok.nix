@@ -92,8 +92,10 @@
 #   ssh, Tailscale SSH              session scope without a seat  password
 #   Rex terminals                   rex.service, no session       password
 #
-# A Rex terminal gets the password even when opened at the desk: the same
-# terminal can be attached from anywhere, and nothing in it says from where.
+# A Rex terminal gets the password even when used at the desk: the same
+# terminal can be attached from anywhere, and its cgroup does not say from
+# where. Rex itself knows which client owns it; asking it is BOX-463, for when
+# the Rex Linux client is used on yuzu.
 # The gate is a convenience, not a security boundary: if it fails for any
 # reason, the password is asked for.
 #
