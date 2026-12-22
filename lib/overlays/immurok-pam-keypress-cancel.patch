@@ -1,0 +1,46 @@
+--- a/pam/pam_immurok.c
++++ b/pam/pam_immurok.c
+@@ -25,6 +25,7 @@
+ #include <time.h>
+ #include <signal.h>
+ #include <sys/signalfd.h>
++#include <termios.h>
+ 
+ #define PAM_SM_AUTH
+ #define PAM_SM_ACCOUNT
+@@ -236,6 +237,23 @@
+     if (tty_rd >= 0 && tty_rd >= nfds)
+         nfds = tty_rd + 1;
+ 
++    /* A canonical-mode tty is readable only after Enter, so "any keypress"
++     * never woke the select() below, and the keys typed meanwhile were
++     * echoed under the spinner and then read by the shell once sudo exited.
++     * Take the terminal out of canonical mode and echo for the wait. ISIG is
++     * kept, so Ctrl+C still reaches the signalfd. Restored, with typed-ahead
++     * input discarded, on every exit from the loop. */
++    struct termios saved_tio;
++    int tio_saved = 0;
++    if (tty_rd >= 0 && tcgetattr(tty_rd, &saved_tio) == 0) {
++        struct termios wait_tio = saved_tio;
++        wait_tio.c_lflag &= ~(ICANON | ECHO);
++        wait_tio.c_cc[VMIN] = 1;
++        wait_tio.c_cc[VTIME] = 0;
++        if (tcsetattr(tty_rd, TCSANOW, &wait_tio) == 0)
++            tio_saved = 1;
++    }
++
+     /* Catch Ctrl+C via signalfd rather than a sigaction() handler. A handler
+      * would be a function pointer INTO this module; libpam dlclose()s the
+      * module in pam_end(), and a lingering reference into the unmapped module
+@@ -332,6 +350,11 @@
+     if (sfd >= 0) close(sfd);
+     if (have_mask) sigprocmask(SIG_SETMASK, &old_mask, NULL);
+ 
++    /* TCSAFLUSH: restore the user's terminal and drop whatever was typed
++     * during the wait, so it reaches neither the password prompt nor the
++     * shell. */
++    if (tio_saved) tcsetattr(tty_rd, TCSAFLUSH, &saved_tio);
++
+     if (tty) fclose(tty);
+     if (tty_rd >= 0) close(tty_rd);
+     close(sock);

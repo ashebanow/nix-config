@@ -78,6 +78,14 @@ in
 
     cargoHash = "sha256-iohheKYsPlw+LuZVz+900Adbr22RM4/Yqtn6K2d3oSA=";
 
+    # A keypress at the fingerprint prompt cancels it (BOX-390). Upstream
+    # waits on /dev/tty without leaving canonical mode, so only Enter woke the
+    # wait, and the keys typed meanwhile were echoed and then read by the
+    # shell after sudo exited. The patch turns off canonical mode and echo for
+    # the wait, then restores the terminal and discards typed-ahead input.
+    # Drop it once upstream does the same.
+    patches = [ ./immurok-pam-keypress-cancel.patch ];
+
     # Build only the three binaries we ship; the GUI and the session agent
     # are excluded (see the header). -p rather than --workspace --exclude, so
     # adding a crate upstream cannot silently widen the build.
