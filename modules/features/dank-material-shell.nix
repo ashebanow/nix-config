@@ -37,6 +37,20 @@
         gtk-icon-theme-name=Gruvbox-Plus-Dark
         gtk-application-prefer-dark-theme=true
       '';
+
+      # Noctalia (the umbriel session's shell) needs its own import in the same
+      # file. If it is missing, its gtk/apply.sh replaces our store symlink with a
+      # regular file, and the next switch fails with "would be clobbered". It
+      # leaves gtk.css alone once the import is there, so declare it here. The
+      # last import wins, so Noctalia's colours apply in the niri session too.
+      #
+      # `force` is safe because the file only ever holds these generated imports.
+      gtkCss = {
+        text =
+          "@import 'dank-colors.css';\n"
+          + lib.optionalString (lib.elem "umbriel" config.my.desktopSessions) "\n@import url(\"noctalia.css\");\n";
+        force = true;
+      };
     in
     {
       # Imported unconditionally, then gated with mkIf. A conditional import
@@ -162,8 +176,8 @@
         };
 
         xdg.configFile = {
-          "gtk-3.0/gtk.css".text = "@import 'dank-colors.css';\n";
-          "gtk-4.0/gtk.css".text = "@import 'dank-colors.css';\n";
+          "gtk-3.0/gtk.css" = gtkCss;
+          "gtk-4.0/gtk.css" = gtkCss;
           "gtk-3.0/settings.ini".text = settingsIni;
           "gtk-4.0/settings.ini".text = settingsIni;
 
