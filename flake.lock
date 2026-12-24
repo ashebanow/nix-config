@@ -930,16 +930,16 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796697212,
-        "narHash": "sha256-0Mc6Mq7hGDqUYnZvYoVS6zt/Zv7q4F6CE+B9AosPuL4=",
+        "lastModified": 1797201624,
+        "narHash": "sha256-O/UZ4wruEl4mifOHiBjv6YAzk0sHa5wEL+vrlYe/VXs=",
         "owner": "max-sixty",
         "repo": "worktrunk",
-        "rev": "b2768bdda533a4c8ceeb5c57af53dcbc723e8cba",
+        "rev": "d275e5624e9d987f75f9f070cbc7e4ecda4bf561",
         "type": "github"
       },
       "original": {
         "owner": "max-sixty",
-        "ref": "v0.84.0",
+        "ref": "v0.85.1",
         "repo": "worktrunk",
         "type": "github"
       }
