@@ -19,7 +19,7 @@ The builder imports `hosts/<host>/disko.nix` when that file exists, the way it a
 could only gate `disko.devices`, and a layout is per-host data, not a reusable feature.
 
 **Pinned to a release tag**, `github:nix-community/disko/v1.13.0` with `nixpkgs.follows`, like
-quadlet-nix and worktrunk. A tool that can format disks changes only by a deliberate bump. It is a
+quadlet-nix. A tool that can format disks changes only by a deliberate bump. It is a
 flake input because nixpkgs ships disko's CLI but not its NixOS module.
 
 **Disks by role, partitions by purpose.** disko names each GPT partition `disk-<disk>-<part>`:

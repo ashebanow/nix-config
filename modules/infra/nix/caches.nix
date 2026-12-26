@@ -16,7 +16,7 @@ let
     # what runs in yuzu's umbriel session.
     "https://noctalia.cachix.org"
     # The cattivi homelab's public cache: this repo's own from-source overlay
-    # builds (immurok, worktrunk), pushed by scripts/cache-push.sh at the tail
+    # builds (immurok), pushed by scripts/cache-push.sh at the tail
     # of `just switch` (BOX-387). The Darwin hosts already substitute from it
     # (modules/infra/darwin-builder.nix).
     "https://cattivi-public.cachix.org"

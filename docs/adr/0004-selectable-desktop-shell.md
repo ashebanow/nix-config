@@ -85,9 +85,8 @@ module option (`programs.noctalia.package`), so pinning a different build is a
 setting, not an overlay. Overlaying Noctalia would additionally be _harmful_: it
 would build it against our nixpkgs pin, changing the derivation hash and
 breaking the Cachix cache that its `cachix` branch exists to hit. Compare
-`lib/overlays/worktrunk.nix` and `claude-code.nix`, which are overlays for the
-opposite reason — they replace a nixpkgs attribute that other modules consume by
-name.
+`lib/overlays/claude-code.nix`, which is an overlay for the opposite reason — it
+replaces a nixpkgs attribute that other modules consume by name.
 
 ## Version position (checked 2026-10-17)
 

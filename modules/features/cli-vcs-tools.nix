@@ -28,9 +28,6 @@ _: {
           linear-cli
           mergiraf
           svu
-          # nixpkgs' worktrunk is 0.83.0; the worktrunk overlay
-          # (lib/overlays/worktrunk.nix) makes this 0.83.0 on every host; the
-          # dev shell applies the same overlay.
           worktrunk
         ];
       };

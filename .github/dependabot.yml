@@ -3,7 +3,7 @@
 # Only one ecosystem matters here: the actions the one workflow runs. The Nix
 # side is already deliberate instead —
 #
-#   * flake inputs are bumped by hand (`just update`, `just update-worktrunk`,
+#   * flake inputs are bumped by hand (`just update`,
 #     `just update-llm-agents`) because each has a reason recorded next to it in
 #     flake.nix, and `nix flake update` would re-pin branches we track on
 #     purpose;

@@ -200,38 +200,6 @@
     # into npm's global prefix. Note that llm-agents builds pi as a
     # Bun-compiled binary, so extensions load under Bun, not Node.
     llm-agents.url = "github:numtide/llm-agents.nix";
-
-    # worktrunk (wt, the git-worktree CLI) — pinned to upstream's release tag; our
-    # nixpkgs currently carries the same 0.83.0. The agent integrations the workflow needs (`wt config
-    # plugins pi`, .codex, .opencode) only exist from 0.77.0, so the pin keeps
-    # us clear of that floor regardless of what nixpkgs settles on.
-    # Upstream publishes no `overlays` output, so lib/overlays/worktrunk.nix
-    # wraps the package its own flake builds with crane under the nixpkgs
-    # attribute name. That overlay reaches the dev shell on every host and
-    # (Darwin only) the workstations' pkgs — lumquat's host closure never
-    # carries worktrunk, matching the llm-agents dev-tool policy.
-    #
-    # TEMPORARY RELEASE PIN (BOX-145). Both changes the fork carried are now in
-    # upstream's v0.78.0 — the Pi/oh-my-pi split (max-sixty/worktrunk#4135, the
-    # split we proposed; upstream closed our #4133 by landing it) and the
-    # `stdenv.hostPlatform.isDarwin` fix (#4132) — so the fork pin is gone and
-    # this reads upstream's tag directly. The fork's `nix-pin` branch is retired;
-    # nothing here should point at a fork branch again.
-    #
-    # Pinned to the tag, NOT `main`: `main` runs ahead of releases with
-    # release-please and would re-inherit the unreleased-commit churn this pin
-    # exists to avoid.
-    #
-    # Version claims in this block go stale the moment `just update-worktrunk`
-    # runs — that recipe rewrites only the url below, never these comments.
-    # It rewrites the url in lib/overlays/worktrunk.nix,
-    # modules/features/cli-vcs-tools.nix and modules/infra/darwin-builder.nix
-    # not at all, so bumping is a two-step job: run the recipe, then grep this
-    # repo for the old tag and fix whatever prose still names it.
-    worktrunk = {
-      url = "github:max-sixty/worktrunk/v0.85.1";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
   outputs =
