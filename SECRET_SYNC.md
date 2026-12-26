@@ -61,7 +61,7 @@ Tailscale auth key is issued per node, so the host scope is per node
 | `host-yuzu` | `YUZU_TAILSCALE_AUTH_KEY`, `FLAKEHUB_TOKEN`, `CACHIX_AUTH_TOKEN` | `host-secrets-populate.service` (root) — root-only files |
 | `install-lumquat` | `LUMQUAT_LUKS_PASSPHRASE` | the operator, via `scripts/install-host.sh` (nixos-anywhere `--disk-encryption-keys`); no service resolves it, so it never reaches a running host |
 | `dev` | `LINEAR_API_KEY`, `VK_PI`, `VK_HERMES`, `VK_GATE`, `BIFROST_ADMIN_PASSWORD` | `host-secrets-populate.service` (root) — files readable by the operator user; see [ADR 0001](./docs/adr/0001-operator-tool-secrets-via-run-secrets.md) |
-| `desktop` | `GIT_SIGNING_SSH_KEY` | `host-secrets-populate.service` (root), only when `my.desktop` — `/run/secrets/git-signing-key`, read by `git-ssh-signing-key.service` |
+| `developer` | `GIT_SIGNING_SSH_KEY` | `host-secrets-populate.service` (root), every host — `/run/secrets/git-signing-key` (0400, operator). Loaded into an agent by `git-ssh-signing-key.service` on a desktop, or by the dev shell on a headless host |
 | `openwebui` | `OPENWEBUI_TS_AUTHKEY`, `VK_OPENWEBUI`, `WEBUI_SECRET_KEY` | `openwebui-secrets.service` (feeds the `openwebui` quadlet pod) |
 | `bifrost` | `BIFROST_TS_AUTHKEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `SUBQ_API_KEY`, `BIFROST_ADMIN_PASSWORD`, `VK_*` | `bifrost-secrets.service` (feeds the `bifrost` quadlet pod) |
 | `unifi-snmp` | `UNIFI_SNMP_USER`, `UNIFI_SNMP_PASSWORD` | SNMP collector on the observability host (resolved by hand for now) |
@@ -150,20 +150,23 @@ does not fail the unit. Why operator tools get their secrets this way rather
 than through a user-level BWS token or a keyring:
 [ADR 0001](./docs/adr/0001-operator-tool-secrets-via-run-secrets.md).
 
-### Desktop secrets (git signing key) — desktop hosts only
+### Developer secrets (git signing key)
 
-A third invocation, `secretspec run -P production -S desktop --
-scripts/populate-host-secrets.sh desktop <operator-user>`, runs **only when
-`my.desktop` is set**, and writes:
+A third invocation — `secretspec run -P production -S developer --
+scripts/populate-host-secrets.sh developer <operator-user>` — runs on every
+host and writes:
 
 - `/run/secrets/git-signing-key` (0400, owned by `my.baseUsername`) → loaded
   into the session ssh-agent by `git-ssh-signing-key.service`
-  (`modules/features/git-signing.nix`).
+  (`modules/features/git-signing.nix`) on a desktop.
 
-The signing key gets its own scope rather than riding in `dev` because `dev` is
-resolved on every host, and a headless server must not hold a key that signs
-commits (CONTEXT.md, "personal secret"). The BWS item is
-`github-ssh-private-key` — **not** `ashebanow-ssh-private-key`, which is a
+The signing key gets its own scope rather than riding in `dev` because it is a
+personal secret — a signing key should not be in the bag of tool credentials
+every host gets — but the file is populated on every host, so a headless box
+that has to fix something from a dev shell can commit: the shell hook in
+`modules/infra/devshell.nix` `ssh-add`s the same file into the shell's agent
+(a desktop has no such hook; its unit already loaded it at login). The BWS item
+is `github-ssh-private-key` — **not** `ashebanow-ssh-private-key`, which is a
 different key (`…aAs1` vs the `…4WNXv` named in `user.signingkey`).
 
 ### Git commit signing at login
@@ -303,7 +306,7 @@ fetch secrets from BWS — API keys are expected in the environment already:
 | `bifrost-tailscale-auth-key` | bifrost tailscale sidecar (the `ai` node) |
 | `bifrost-admin-password` | bifrost dashboard / `/api` admin password (username `admin`, literal in `bifrost-config.json`); also the reliability gate (`dev` scope) |
 | `linear-mcp-api-key` | `linear` CLI on lumquat (`dev` scope → `/run/secrets/linear-api-key`); also the Darwin `secrets.sh` cache (dotfiles). Name predates the MCP → CLI move. |
-| `github-ssh-private-key` | git commit signing (`desktop` scope → `/run/secrets/git-signing-key`). This is the `…4WNXv` key; `ashebanow-ssh-private-key` is a different one. |
+| `github-ssh-private-key` | git commit signing (`developer` scope → `/run/secrets/git-signing-key`). This is the `…4WNXv` key; `ashebanow-ssh-private-key` is a different one. |
 | `unifi-snmp-user`, `unifi-snmp-password` | SNMPv3 credentials for UniFi devices (`unifi-snmp` scope) |
 | `pushover-app-token` | Pushover application token for alert delivery (`alerting` scope) |
 | `pushover-user-key` | Pushover user key of the phone receiving alerts (`alerting` scope) |

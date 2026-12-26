@@ -17,7 +17,7 @@
 #      steady state, and what the "Store git signing key in the keyring"
 #      launcher below sets up (one unlock prompt, then it is permanent).
 #   2. git-ssh-signing-key.service, a fallback below: pull the key from the
-#      `desktop` secretspec scope (host-secrets-populate writes it to
+#      `developer` secretspec scope (host-secrets-populate writes it to
 #      /run/secrets/git-signing-key, 0400, operator-owned) and `ssh-add` it into
 #      whatever agent SSH_AUTH_SOCK names. It runs on every login and is a no-op
 #      once the agent already holds the key, so with path 1 in place it costs
@@ -25,10 +25,12 @@
 #      agent was not the keyring's, and a rotated key (restart
 #      host-secrets-populate, then the next login picks it up).
 #
-# Desktop only (my.desktop): this key signs commits, so a headless host must not
-# hold it (CONTEXT.md, "personal secret"). modules/features/secrets.nix gates the
-# `desktop` scope on the same flag, so on a server neither the file nor this unit
-# exists.
+# Desktop only (my.desktop): the key file is populated on every host now
+# (modules/features/secrets.nix, `developer` scope), but this unit — which
+# loads it into the session agent at login — only makes sense where a login
+# session exists. A headless host has no gcr agent to load into; the dev
+# shell loads the same file when a commit is actually being made
+# (modules/infra/devshell.nix).
 _: {
   my.modules.nixos.git-signing =
     {
