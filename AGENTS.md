@@ -19,6 +19,18 @@ Our goals for the project are, in order:
 - Prepare a plan for implementing the first version of the config for lumpquat. It should include running LLMs in a containerized environment using podman and quadlets, include tailscale for ssh and remote access, include monitoring and the appropriate web UI for tracking llamma-cpp performance within the container(s) running the LLMs. It is expected that we will run the latest version of qwen-27B to handle most coding, with deepseek v4 to handle deep planning and multimodal.
 - Using that plan, implement the first version of the config for lumpquat.
 
+# Overlays
+
+An overlay in `lib/overlays/` needs a reason to exist, stated in its header:
+
+- **Staying current**: the tool releases so often that nixpkgs is always behind, and we want the
+  newest (claude-code, pi, opencode). Keep it indefinitely.
+- **Waiting on a fix**: ours or someone else's. Tag the upstream issue or PR for uptrail
+  (`uptrail: github:OWNER/REPO#N`, see `uptrail.toml`) and delete the overlay once our nixpkgs has
+  the fix. Being a version ahead of nixpkgs is not a reason to keep it.
+- **Not usable from nixpkgs**: no package at all (linear-cli, immurok), or one that is never cached
+  and slow to compile (bws). Keep it until nixpkgs closes the gap, and bump it only when we need to.
+
 # Pi Skills and Commands
 
 This project includes custom skills and prompt templates for the pi coding agent.

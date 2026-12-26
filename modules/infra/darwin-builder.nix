@@ -57,13 +57,6 @@ let
   deferredDarwinModules = builtins.attrValues config.my.modules.darwin;
   deferredHmModules = builtins.attrValues config.my.modules.home-manager;
 
-  # worktrunk (wt) is pinned ahead of nixpkgs (0.83.0; nixpkgs has caught up to 0.83.0), and the
-  # agent-plugin commands (`wt config plugins pi|codex|opencode`) only exist
-  # from 0.77.0. Apply the pinned-release overlay to every Darwin
-  # workstation's pkgs so `pkgs.worktrunk` — installed by
-  # modules/features/cli-vcs-tools.nix via home.packages — is upstream's build.
-  worktrunkOverlay = import ../../lib/overlays/worktrunk.nix { inherit (inputs) worktrunk; };
-
   # linear-cli (BOX-176): not in nixpkgs at all, so the overlay is the only
   # source of `pkgs.linear-cli`. Installed by cli-vcs-tools.nix.
   linearCliOverlay = import ../../lib/overlays/linear-cli.nix;
@@ -202,11 +195,10 @@ let
           };
         }
         {
-          # Dev-workstation-only package overrides — see worktrunkOverlay,
-          # linearCliOverlay, llmAgentsOverlay and claudeCodeOverlay above for
-          # why these are here (the NixOS builder applies the same set).
+          # Dev-workstation-only package overrides — see linearCliOverlay,
+          # bwsOverlay, llmAgentsOverlay and claudeCodeOverlay above for why
+          # these are here (the NixOS builder applies the same set).
           nixpkgs.overlays = [
-            worktrunkOverlay
             linearCliOverlay
             bwsOverlay
             llmAgentsOverlay

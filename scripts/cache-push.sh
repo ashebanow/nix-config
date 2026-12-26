@@ -15,8 +15,7 @@
 # overlays, which no public cache holds — rebuilding them is the cost a cache
 # exists to remove. Today that is:
 #
-#   immurok    lib/overlays/immurok.nix — a ~200-crate Rust workspace + C PAM module
-#   worktrunk  lib/overlays/worktrunk.nix — upstream's crane build, Rust
+#   immurok  lib/overlays/immurok.nix — a ~200-crate Rust workspace + C PAM module
 #
 # Add an attribute to PACKAGES when another overlay starts compiling. Binary
 # repackagings (bws, linear-cli, rex-patched) are not worth a cache entry.
@@ -33,7 +32,7 @@
 set -uo pipefail
 
 CACHE=cattivi-public
-PACKAGES=(immurok worktrunk)
+PACKAGES=(immurok)
 TOKEN_FILE=/run/secrets/cachix-auth-token
 
 host="${1:-$(hostname -s)}"
@@ -51,8 +50,8 @@ fi
 
 paths=()
 for pkg in "${PACKAGES[@]}"; do
-  # The host's own package set, NixOS or nix-darwin: a Mac's worktrunk is an
-  # aarch64-darwin build no other host can produce for it.
+  # The host's own package set, NixOS or nix-darwin: a Mac's build of a package
+  # is an aarch64-darwin one no other host can produce for it.
   out=""
   for kind in nixosConfigurations darwinConfigurations; do
     out="$(nix eval --raw "$flake#$kind.$host.pkgs.$pkg.outPath" 2>/dev/null)" && break

@@ -2,7 +2,8 @@
 #
 # Scope rule: this shell carries only what a project-specific shell should —
 # Nix-language tooling for editing this flake, plus the packages whose overlays
-# exist because nixpkgs is behind (pi, worktrunk, linear-cli, claude-code).
+# exist because nixpkgs is behind (pi, claude-code) or has no package
+# (linear-cli).
 #
 # Everything genuinely project-agnostic now lives in Home Manager feature
 # modules instead, because a dev shell made those tools reachable only from
@@ -43,8 +44,8 @@
         config.allowUnfree = true;
       };
 
-      # pi, claude-code, worktrunk and linear-cli are all pinned ahead of
-      # nixpkgs; the overlays are shared with the host builders
+      # pi and claude-code run ahead of nixpkgs, and linear-cli is not in it;
+      # the overlays are shared with the host builders
       # (modules/infra/*-builder.nix) so the shell and the host cannot disagree
       # about which build a name means. Before, the shell built its own copies here and a stale shell
       # could silently shadow the pinned binaries the host installs.
@@ -56,7 +57,6 @@
         pkgs.lib.composeManyExtensions [
           (import ../../lib/overlays/llm-agents.nix { inherit (inputs) llm-agents; })
           (import ../../lib/overlays/claude-code.nix)
-          (import ../../lib/overlays/worktrunk.nix { inherit (inputs) worktrunk; })
           (import ../../lib/overlays/linear-cli.nix)
           # Composed so `immurok` evaluates in this package set too (BOX-386);
           # not installed in the shell. Linux-only: on the Macs it evaluates
@@ -110,9 +110,10 @@
           # The servers have no `just` of their own; recipes such as
           # install-host run there as `nix develop -c just …`.
           just
-          # Pinned-ahead-of-nixpkgs dev tools. The hosts install these too
+          # Dev tools the hosts install too
           # (feature modules); they stay in the shell so a shell session works
-          # on a host where the relevant feature flag is off.
+          # on a host where the relevant feature flag is off. All but worktrunk
+          # come from the overlays above.
           claude-code
           linear-cli
           pi-coding-agent

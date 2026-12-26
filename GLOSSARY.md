@@ -55,5 +55,5 @@ _Avoid_: layer cache (ambiguous between one runner slot's local layers and the s
 ## Hosts
 
 **Public cache**:
-cattivi-public, a Cachix cache holding the packages this repo compiles from source through its own overlays (immurok, worktrunk), so one host's build saves the others from repeating it. A host pushes its own builds after a switch (`just cache-push`); every host substitutes from it. Unrelated to CI's Nix cache.
+cattivi-public, a Cachix cache holding the packages this repo compiles from source through its own overlays (immurok), so one host's build saves the others from repeating it. A host pushes its own builds after a switch (`just cache-push`); every host substitutes from it. Unrelated to CI's Nix cache.
 _Avoid_: Nix cache (that is CI's own store), binary cache, Cachix (the product, not this cache)

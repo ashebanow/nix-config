@@ -22,14 +22,13 @@ let
   deferredNixosModules = builtins.attrValues config.my.modules.nixos;
   deferredHmModules = builtins.attrValues config.my.modules.home-manager;
 
-  # worktrunk, linear-cli, claude-code, opencode and pi-coding-agent are all
-  # pinned ahead of nixpkgs (see the overlay headers). Applied to every NixOS
+  # Packages nixpkgs lacks, trails or ships in a form we cannot use; each
+  # overlay's header says which. Applied to every NixOS
   # host's package set: the overlays only *define* or *replace* the attributes,
   # so nothing enters a host closure unless a feature module references it. All
   # installed by cli-vcs-tools.nix / cli-ai-tools.nix, which every host that
   # does development work enables.
   overlays = [
-    (import ../../lib/overlays/worktrunk.nix { inherit (inputs) worktrunk; })
     (import ../../lib/overlays/linear-cli.nix)
     # bws from upstream's release binaries: nixpkgs' is unfree, so never in
     # cache.nixos.org, and was a Rust build on every host per nixpkgs bump.
