@@ -102,11 +102,35 @@
           # extension pins; `pi update --all` would drag in the blocked
           # self-update half and fail.
           export PI_OFFLINE="''${PI_OFFLINE:-1}"
+
+          # Git signing key in a dev shell (BOX-472 follow-on). Every host
+          # populates /run/secrets/git-signing-key at boot from the
+          # `developer` scope (modules/features/secrets.nix), so the key is
+          # already on disk here — nothing to fetch. A desktop loads it into
+          # the gcr agent at login via git-ssh-signing-key.service; a headless
+          # host has no such unit and no agent holding it, so a commit made
+          # from a dev shell on a server would fail to sign without this.
+          #
+          # ssh-add is idempotent: it is a no-op when the agent already holds
+          # the key (desktop, or a second dev shell), and it quietly skips
+          # when there is no agent socket at all. A dev shell opened on a host
+          # you are not committing from is normal, so it must not fail.
+          if [[ -f /run/secrets/git-signing-key ]]; then
+            if [[ -z "''${SSH_AUTH_SOCK:-}" && -S "/run/user/$UID/gcr/.ssh" ]]; then
+              export SSH_AUTH_SOCK="/run/user/$UID/gcr/.ssh"
+            fi
+            if [[ -n "''${SSH_AUTH_SOCK:-}" ]]; then
+              ssh-add -q /run/secrets/git-signing-key 2>/dev/null || true
+            fi
+          fi
         '';
 
         packages = with devPkgs; [
           github-cli
           jq
+          # ssh-add, for the signing-key load in the shellHook above. Not
+          # otherwise needed in the shell; the hosts get openssh from base.
+          openssh
           # The servers have no `just` of their own; recipes such as
           # install-host run there as `nix develop -c just …`.
           just

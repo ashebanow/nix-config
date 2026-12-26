@@ -44,13 +44,17 @@ _: {
         ${pkgs.secretspec}/bin/secretspec run -P production -S host-${config.my.hostName} -- \
           ${pkgs.bash}/bin/bash ${populate} host ${tailscaleVar} ${lib.optionalString config.my.rexServer rexTailscaleVar}
         ${pkgs.secretspec}/bin/secretspec run -P production -S dev -- \
-          ${pkgs.bash}/bin/bash ${populate} dev ${config.my.baseUsername} ${lib.boolToString config.my.desktop}
-        ${lib.optionalString config.my.desktop ''
-          # Desktop hosts only: the git signing key lives in its own scope so a
-          # headless server never asks BWS for it. See modules/features/git-signing.nix.
-          ${pkgs.secretspec}/bin/secretspec run -P production -S desktop -- \
-            ${pkgs.bash}/bin/bash ${populate} desktop ${config.my.baseUsername}
-        ''}
+          ${pkgs.bash}/bin/bash ${populate} dev ${config.my.baseUsername}
+        # The git signing key (BOX-472 follow-on). A `developer` scope, not a
+        # `dev` one, because it is the operator's personal signing key and
+        # does not belong in the bag of tool credentials every host gets —
+        # but it *is* populated on every host: a headless box that has to fix
+        # something from a dev shell can then commit. The key lands in
+        # /run/secrets/git-signing-key (0400, operator) and is only loaded
+        # into an agent on a host that wants it (git-signing.nix on a desktop,
+        # the dev shell on a server).
+        ${pkgs.secretspec}/bin/secretspec run -P production -S developer -- \
+          ${pkgs.bash}/bin/bash ${populate} developer ${config.my.baseUsername}
       '';
     in
     {

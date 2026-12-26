@@ -11,23 +11,24 @@
 #     /run/secrets/rex-tailscale-auth-key -> services.rex.tailscale.authKeyFile (0600 root)
 #     /run/secrets/flakehub-token      -> determinate-nixd auth login --token-file (0600 root)
 #
-#   secretspec run -P production -S dev  -- populate-host-secrets.sh dev <operator-user> [<desktop>]
+#   secretspec run -P production -S dev  -- populate-host-secrets.sh dev <operator-user>
 #     /run/secrets/linear-api-key      -> the `linear` CLI wrapper           (0400 <operator-user>)
 #     /run/secrets/vk-pi               -> `pi` gateway wrapper (attribution.sh) (0400 <operator-user>)
 #     /run/secrets/vk-gate             -> `just reliability-gate`             (0400 <operator-user>)
 #     /run/secrets/bifrost-admin-password -> `just reliability-gate` /api/logs (0400 <operator-user>)
-#     /run/secrets/git-signing-key     -> `git-ssh-signing-key` (agent load)  (0400 <operator-user>)
 #     /run/secrets/cachix-auth-token   -> scripts/cache-push.sh (`just switch`) (0400 <operator-user>)
 #
-# ... and, only when <desktop> is literally "true" (my.desktop), one more
-# invocation with the desktop scope:
+# ... and one more invocation with the developer scope, on every host:
 #
-#   secretspec run -P production -S desktop -- populate-host-secrets.sh desktop <operator-user>
+#   secretspec run -P production -S developer -- populate-host-secrets.sh developer <operator-user>
 #     /run/secrets/git-signing-key     -> `git-ssh-signing-key` (agent load)  (0400 <operator-user>)
 #
-# The signing key is split out because a headless host must not hold it
-# (CONTEXT.md, "personal secret"): the key signs commits, so it lives only on
-# hosts that develop. That is the whole reason for the separate scope.
+# The signing key is not a `dev` secret: `dev` is the bag of tool credentials
+# every host gets, and a signing key is a personal secret (CONTEXT.md). It
+# lives in the `developer` scope instead (BOX-472 follow-on). The file is
+# populated on every host so a headless box can commit from a dev shell; who
+# loads it into an agent is host-type specific (git-signing.nix on a desktop,
+# modules/infra/devshell.nix on a server).
 #
 # The tailscale keys are per node, so their variable names are passed in by the
 # caller rather than hardcoded: one for the host's own node, one for the Rex
@@ -125,22 +126,14 @@ case "${1:-host}" in
     write_user VK_GATE /run/secrets/vk-gate "$2"
     write_user BIFROST_ADMIN_PASSWORD /run/secrets/bifrost-admin-password "$2"
     write_user CACHIX_AUTH_TOKEN /run/secrets/cachix-auth-token "$2"
-    # Desktop hosts additionally resolve the `desktop` scope in a third
-    # invocation (see below), which is where the signing key actually lands.
-    # Nothing from it is read here, so there is no key left over for a host
-    # whose config just turned my.desktop off -- that third invocation is
-    # skipped and this removes the file.
-    if [[ "${3:-}" != true ]]; then
-      rm -f /run/secrets/git-signing-key
-    fi
     ;;
-  desktop)
-    [[ -n "${2:-}" ]] || fail "desktop mode needs the operator user as its second argument"
+  developer)
+    [[ -n "${2:-}" ]] || fail "developer mode needs the operator user as its second argument"
     # write_key, not write_user: OpenSSH rejects a key file without a trailing
     # newline (BWS items are pasted by hand) and chokes on CRLF.
     write_key GIT_SIGNING_SSH_KEY /run/secrets/git-signing-key "$2"
     ;;
   *)
-    fail "unknown mode '$1' (expected: host <HOST>_TAILSCALE_AUTH_KEY [<HOST>_REX_TS_AUTHKEY] | dev <operator-user> [<desktop>] | desktop <operator-user>)"
+    fail "unknown mode '$1' (expected: host <HOST>_TAILSCALE_AUTH_KEY [<HOST>_REX_TS_AUTHKEY] | dev <operator-user> | developer <operator-user>)"
     ;;
 esac
