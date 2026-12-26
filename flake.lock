@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "advisory-db": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798114045,
+        "narHash": "sha256-iduWiR1FBMTbfYgYkK6YgmjR6wPxLjGLBR7etCSnP8M=",
+        "owner": "rustsec",
+        "repo": "advisory-db",
+        "rev": "bc59f0e1a3b483937cc168f612e1fee83e0216ec",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rustsec",
+        "repo": "advisory-db",
+        "type": "github"
+      }
+    },
     "bdwgc": {
       "flake": false,
       "locked": {
@@ -170,6 +186,29 @@
       "original": {
         "type": "file",
         "url": "https://install.determinate.systems/determinate-nixd/tag/v3.26.0/x86_64-linux"
+      }
+    },
+    "direnvis": {
+      "inputs": {
+        "advisory-db": "advisory-db",
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "rust-overlay": "rust-overlay"
+      },
+      "locked": {
+        "lastModified": 1798228641,
+        "narHash": "sha256-1jRjqlDjbObFp6RoDs59N6H4kufqSlyojheH3t4gLto=",
+        "ref": "HEAD",
+        "rev": "fb19b5ae2e9f6fe9bffe4577e1763e55b6e533c0",
+        "revCount": 123,
+        "type": "git",
+        "url": "https://codeberg.org/nouritsu/direnvis"
+      },
+      "original": {
+        "rev": "fb19b5ae2e9f6fe9bffe4577e1763e55b6e533c0",
+        "type": "git",
+        "url": "https://codeberg.org/nouritsu/direnvis"
       }
     },
     "disko": {
@@ -796,6 +835,7 @@
       "inputs": {
         "delta": "delta",
         "determinate": "determinate",
+        "direnvis": "direnvis",
         "disko": "disko",
         "dms": "dms",
         "dux-files": "dux-files",
@@ -813,6 +853,27 @@
         "quadlet-nix": "quadlet-nix",
         "rex": "rex",
         "umbriel": "umbriel"
+      }
+    },
+    "rust-overlay": {
+      "inputs": {
+        "nixpkgs": [
+          "direnvis",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798101307,
+        "narHash": "sha256-haDRG2CRLc/xHMMx4mXyP+V4gugRZKQ7KT8Dy5EJBPM=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "1d4d0e1bdcafcbabe88c47b106d403765008b47e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
       }
     },
     "systems": {

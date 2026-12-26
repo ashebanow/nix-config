@@ -35,6 +35,12 @@ in
   my.cliSystemTools = true;
   my.cliTools = true;
 
+  # direnvis — the `direnv hook` line becomes `direnvis hook` (BOX-472). On a
+  # Linux host with `programs.direnv.enable` (base.nix) the flag is the whole
+  # switch; no project's .envrc changes. Never set on a Mac: the upstream flake
+  # has no darwin package.
+  my.direnvis = true;
+
   # Access — the same shape as lumquat: Tailscale SSH as the primary path, the
   # non-standard-port SSH daemon as the way back in when Tailscale is down.
   # Not an exit node and not a subnet router: calamansi is a destination, like

@@ -1029,6 +1029,24 @@
       description = "Enable zmx session persistence tool.";
     };
 
+    # direnvis — live progress and a one-line summary for `direnv` loads
+    # (BOX-472). NixOS scope only: the upstream flake builds for Linux alone
+    # (`meta.platforms = lib.platforms.linux`, `forAllSystems` over x86_64 and
+    # aarch64 Linux), and its module reaches its package through
+    # `self.packages.${system}.default` — forcing that on Darwin is an
+    # evaluation error, not a no-op. So the flag is never set on a Mac and the
+    # module is never imported there.
+    direnvis = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Install direnvis and route the shell hooks of `programs.direnv` through
+        it: the `direnv hook <shell>` line becomes `direnvis hook <shell>`, and
+        every `.envrc` passes through unchanged. Gives up nothing — without the
+        flag the stock direnv hook stays.
+      '';
+    };
+
     # immurok IK-1 BLE fingerprint key (spec BOX-385). Two flags, because
     # "installed" and "sudo now wants a finger" are different blast radii and
     # must be separable. NixOS scope only — see modules/features/immurok.nix.
