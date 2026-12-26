@@ -83,7 +83,10 @@ in
     # wait, and the keys typed meanwhile were echoed and then read by the
     # shell after sudo exited. The patch turns off canonical mode and echo for
     # the wait, then restores the terminal and discards typed-ahead input.
-    # Drop it once upstream does the same.
+    # Drop it when bumping to a stable release with upstream's fix. The fix is
+    # in v0.9.7-beta but not in v0.9.6, which was tagged after it; uptrail
+    # counts betas as releases, so READY here can mean "in a beta only".
+    # uptrail: github:immurok/app-linux-rs#43 until=released
     patches = [ ./immurok-pam-keypress-cancel.patch ];
 
     # Build only the three binaries we ship; the GUI and the session agent

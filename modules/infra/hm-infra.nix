@@ -37,7 +37,8 @@
   # hosts/lumquat/configuration.nix: Home Manager's `manual.manpages.enable`
   # defaults to true independently and evaluates `nixosOptionsDoc` (`options.json`),
   # triggering the Nix >= 2.31 "store path without a proper context" warning on
-  # every build (NixOS/nixpkgs#485682).
+  # every build.
+  # uptrail: github:NixOS/nixpkgs#485682 until=closed
   manual.manpages.enable = false;
 
   home.packages = [ pkgs.chezmoi ]; # nixpkgs chezmoi 2.72.0

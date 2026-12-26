@@ -1,0 +1,14 @@
+# Upstream fixes we are waiting on that have no line in this config yet, for
+# uptrail (https://github.com/smallv-aaron/uptrail). A wait that does have a
+# line is tagged there instead: grep for "uptrail:" in the .nix files.
+#
+# uptrail does not read Linear, so put the BOX ID in `note`.
+
+# Once BOX-467 adds the pi-bolt-nix input, move this to a tag beside it. Use
+# `until=input input=pi-bolt-nix` if the input follows upstream; if it pins our
+# fork, keep the default (`until=merged`), because uptrail rejects an input
+# whose repo is not the one in the reference.
+[[wait]]
+ref = "github:Shrub24/Pi-Bolt.nix#2"
+until = "merged"
+note = "BOX-466: aarch64-darwin support, needed before Pi-Bolt goes on the Macs"
