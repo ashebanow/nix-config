@@ -25,6 +25,8 @@
   my.accessEnableFallbackSSH = true;
   my.accessFallbackPort = 2222;
   my.zmx = true;
+  # direnvis — the `direnv hook` line becomes `direnvis hook` (BOX-472).
+  my.direnvis = true;
 
   # immurok IK-1 fingerprint key (spec BOX-385). my.immurokPam lets a finger
   # satisfy sudo and polkit, with the password as fallback; login and the

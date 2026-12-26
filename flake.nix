@@ -200,6 +200,28 @@
     # into npm's global prefix. Note that llm-agents builds pi as a
     # Bun-compiled binary, so extensions load under Bun, not Node.
     llm-agents.url = "github:numtide/llm-agents.nix";
+
+    # direnvis — a drop-in front for direnv that draws live progress and a
+    # one-line summary (BOX-472). Not in nixpkgs at any version, and its own
+    # flake module is the only source of `programs.direnvis`, so the input is
+    # required rather than optional.
+    #
+    # Pinned by rev, deliberately, and NOT following a branch: the project is
+    # days old, one author, no release tag. The security evaluation in BOX-472
+    # read the source at this exact revision and found no malware (no network
+    # code, no shell execution, `unsafe_code = "forbid"`, no committed
+    # binaries); that finding is about this tree, so the pin is what makes it
+    # apply. Bump by changing the rev, not by switching to `main`.
+    #
+    # Linux only: `forAllSystems` covers x86_64-linux and aarch64-linux and the
+    # package sets `meta.platforms = lib.platforms.linux`. The input is inert on
+    # Darwin as long as no module references it there — the feature module
+    # (modules/features/direnvis.nix) is in the `my.modules.nixos` container and
+    # is never imported by the darwin builder.
+    direnvis = {
+      url = "git+https://codeberg.org/nouritsu/direnvis?rev=fb19b5ae2e9f6fe9bffe4577e1763e55b6e533c0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =

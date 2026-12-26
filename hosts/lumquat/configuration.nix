@@ -42,6 +42,11 @@
   my.cockpitPort = 9090;
   my.zmx = true;
 
+  # direnvis replaces the `direnv hook` line in this host's shell rc with
+  # `direnvis hook` (BOX-472). No project's .envrc is touched — every existing
+  # `.envrc` passes through unchanged. NixOS scope only: never set on a Mac.
+  my.direnvis = true;
+
   # Observability — lumquat is an observability **agent**, not a host: it
   # collects its own metrics and ships them to calamansi, and stores nothing
   # (CONTEXT.md; docs/adr/0006). The flag turns on the shared agent module
