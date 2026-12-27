@@ -28,8 +28,10 @@ An overlay in `lib/overlays/` needs a reason to exist, stated in its header:
 - **Waiting on a fix**: ours or someone else's. Tag the upstream issue or PR for uptrail
   (`uptrail: github:OWNER/REPO#N`, see `uptrail.toml`) and delete the overlay once our nixpkgs has
   the fix. Being a version ahead of nixpkgs is not a reason to keep it.
-- **Not usable from nixpkgs**: no package at all (linear-cli, immurok), or one that is never cached
+- **Not usable from nixpkgs**: no package at all (immurok), or one that is never cached
   and slow to compile (bws). Keep it until nixpkgs closes the gap, and bump it only when we need to.
+- **Adding our own behaviour**: a small wrapper around a package that comes from elsewhere
+  (linear-cli's API-key shim over its upstream flake). It holds no version or hash.
 
 # Pi Skills and Commands
 

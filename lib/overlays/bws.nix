@@ -10,8 +10,7 @@
 #
 # Upstream (bitwarden/sdk-sm, tags `bws-vX.Y.Z`) publishes per-platform zips
 # holding one `bws` binary. The Linux asset is the *musl* build: statically
-# linked, so it runs as shipped with no patchelf (unlike linear-cli's glibc
-# binary). A nixpkgs bump still changes this derivation (unzip, stdenv), but
+# linked, so it runs as shipped with no patchelf. A nixpkgs bump still changes this derivation (unzip, stdenv), but
 # rebuilding it is an unzip, not a compile.
 #
 # The attribute stays `bws`, replacing nixpkgs' — same program, same version

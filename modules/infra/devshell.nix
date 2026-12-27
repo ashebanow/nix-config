@@ -3,7 +3,7 @@
 # Scope rule: this shell carries only what a project-specific shell should —
 # Nix-language tooling for editing this flake, plus the packages whose overlays
 # exist because nixpkgs is behind (pi, claude-code) or has no package
-# (linear-cli).
+# (linear-cli, from its upstream flake).
 #
 # Everything genuinely project-agnostic now lives in Home Manager feature
 # modules instead, because a dev shell made those tools reachable only from
@@ -57,7 +57,7 @@
         pkgs.lib.composeManyExtensions [
           (import ../../lib/overlays/llm-agents.nix { inherit (inputs) llm-agents; })
           (import ../../lib/overlays/claude-code.nix)
-          (import ../../lib/overlays/linear-cli.nix)
+          (import ../../lib/overlays/linear-cli.nix { inherit (inputs) linear-cli; })
           # Composed so `immurok` evaluates in this package set too (BOX-386);
           # not installed in the shell. Linux-only: on the Macs it evaluates
           # but is not buildable, and its PAM half is skipped.

@@ -15,10 +15,11 @@
 # overlays, which no public cache holds — rebuilding them is the cost a cache
 # exists to remove. Today that is:
 #
-#   immurok  lib/overlays/immurok.nix — a ~200-crate Rust workspace + C PAM module
+#   immurok     lib/overlays/immurok.nix — a ~200-crate Rust workspace + C PAM module
+#   linear-cli  lib/overlays/linear-cli.nix — upstream's flake, which has no cache
 #
 # Add an attribute to PACKAGES when another overlay starts compiling. Binary
-# repackagings (bws, linear-cli, rex-patched) are not worth a cache entry.
+# repackagings (bws, rex-patched) are not worth a cache entry.
 #
 # Works on NixOS and nix-darwin hosts alike. A package is pushed only if its
 # output is already in the local store — the script never builds anything, so
@@ -32,7 +33,7 @@
 set -uo pipefail
 
 CACHE=cattivi-public
-PACKAGES=(immurok)
+PACKAGES=(immurok linear-cli)
 TOKEN_FILE=/run/secrets/cachix-auth-token
 
 host="${1:-$(hostname -s)}"
