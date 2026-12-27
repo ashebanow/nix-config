@@ -201,6 +201,14 @@
     # Bun-compiled binary, so extensions load under Bun, not Node.
     llm-agents.url = "github:numtide/llm-agents.nix";
 
+    # linear-cli — the `linear` CLI for Linear.app, not in nixpkgs. `stable`
+    # follows upstream's stable releases. Upstream publishes no binary cache, so
+    # sharing our nixpkgs costs nothing. Consumed by lib/overlays/linear-cli.nix.
+    linear-cli = {
+      url = "github:schpet/linear-cli/stable";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # direnvis — a drop-in front for direnv that draws live progress and a
     # one-line summary (BOX-472). Not in nixpkgs at any version, and its own
     # flake module is the only source of `programs.direnvis`, so the input is

@@ -29,7 +29,9 @@ let
   # installed by cli-vcs-tools.nix / cli-ai-tools.nix, which every host that
   # does development work enables.
   overlays = [
-    (import ../../lib/overlays/linear-cli.nix)
+    # linear-cli from upstream's flake, with a shim that reads the API key from
+    # /run/secrets on hosts that deliver it there.
+    (import ../../lib/overlays/linear-cli.nix { inherit (inputs) linear-cli; })
     # bws from upstream's release binaries: nixpkgs' is unfree, so never in
     # cache.nixos.org, and was a Rust build on every host per nixpkgs bump.
     (import ../../lib/overlays/bws.nix)

@@ -501,6 +501,27 @@
         "type": "github"
       }
     },
+    "linear-cli": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798042369,
+        "narHash": "sha256-UFrORrhtQ8ZzcCgqU0chrOlF4neiOfZNoby1JIKquOQ=",
+        "owner": "schpet",
+        "repo": "linear-cli",
+        "rev": "b9d37373f0b909bb062603955a1775d0034fb192",
+        "type": "github"
+      },
+      "original": {
+        "owner": "schpet",
+        "ref": "stable",
+        "repo": "linear-cli",
+        "type": "github"
+      }
+    },
     "llm-agents": {
       "inputs": {
         "bun2nix": "bun2nix",
@@ -844,6 +865,7 @@
         "homebrew-cask": "homebrew-cask",
         "homebrew-core": "homebrew-core",
         "import-tree": "import-tree",
+        "linear-cli": "linear-cli",
         "llm-agents": "llm-agents",
         "nix-darwin": "nix-darwin",
         "nix-homebrew": "nix-homebrew",

@@ -5,8 +5,8 @@ Issues, specs, and tickets for this repo live in **Linear**, not GitHub.
 - **Team**: Boxbow, key `BOX` (issue IDs look like `BOX-130`)
 - **Project**: [Nix-Config](https://linear.app/boxbow/project/nix-config-3a7db48354b6)
 - **Access**: the `linear` CLI ([schpet/linear-cli](https://github.com/schpet/linear-cli)) on
-  PATH. Flags and subcommands live in the `linear-cli` skill (`~/.agents/skills/linear-cli`);
-  invoke it when a recipe below is not enough. The recipes here are the ones this repo's
+  PATH. `linear skill show` prints the installed version's own guide (the `linear-cli` skill
+  just points there); read it when a recipe below is not enough. The recipes here are the ones this repo's
   skills need, verified against this workspace.
 
 GitHub is used only for code (PRs against `ashebanow/nix-config`). GitHub Issues are **not** a tracked
@@ -59,7 +59,7 @@ keeps the `{ nodes }` shape you wrote in the query — the wayfinder frontier qu
 uses it.
 
 **`--limit` never takes `0`.** It is a positive number or `all`; `0` is a usage error
-(exit 2). Lists that are not explicitly limited default to 50 (`issue list`, `issue query`,
+(exit 2). Lists that are not explicitly limited default to 50 (`issue query`,
 `document list`), so pass `--limit all` when you mean "everything".
 
 **Non-interactive is `--no-input`.** `--no-interactive` was removed in 3.0.0. It still

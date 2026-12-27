@@ -57,9 +57,9 @@ let
   deferredDarwinModules = builtins.attrValues config.my.modules.darwin;
   deferredHmModules = builtins.attrValues config.my.modules.home-manager;
 
-  # linear-cli (BOX-176): not in nixpkgs at all, so the overlay is the only
-  # source of `pkgs.linear-cli`. Installed by cli-vcs-tools.nix.
-  linearCliOverlay = import ../../lib/overlays/linear-cli.nix;
+  # linear-cli (BOX-176): not in nixpkgs, so it comes from upstream's flake; the
+  # overlay adds our API-key shim. Installed by cli-vcs-tools.nix.
+  linearCliOverlay = import ../../lib/overlays/linear-cli.nix { inherit (inputs) linear-cli; };
 
   # bws: nixpkgs' build is unfree, so it is never cached and compiled locally
   # on every nixpkgs bump; this takes upstream's release binary instead.
