@@ -61,7 +61,7 @@ Tailscale auth key is issued per node, so the host scope is per node
 | `host-yuzu` | `YUZU_TAILSCALE_AUTH_KEY`, `FLAKEHUB_TOKEN`, `CACHIX_AUTH_TOKEN` | `host-secrets-populate.service` (root) — root-only files |
 | `install-lumquat` | `LUMQUAT_LUKS_PASSPHRASE` | the operator, via `scripts/install-host.sh` (nixos-anywhere `--disk-encryption-keys`); no service resolves it, so it never reaches a running host |
 | `dev` | `LINEAR_API_KEY`, `VK_PI`, `VK_HERMES`, `VK_GATE`, `BIFROST_ADMIN_PASSWORD` | `host-secrets-populate.service` (root) — files readable by the operator user; see [ADR 0001](./docs/adr/0001-operator-tool-secrets-via-run-secrets.md) |
-| `developer` | `GIT_SIGNING_SSH_KEY` | `host-secrets-populate.service` (root), every host — `/run/secrets/git-signing-key` (0400, operator). Loaded into an agent by `git-ssh-signing-key.service` on a desktop, or by the dev shell on a headless host |
+| `developer` | `GIT_SIGNING_SSH_KEY` | `host-secrets-populate.service` (root), every host — `/run/secrets/git-signing-key` (0400, operator). Loaded into an agent by `git-ssh-signing-key.service` on a desktop, or by the dev shell on a headless host. Macs do not use this scope; see [macOS](#macos) |
 | `openwebui` | `OPENWEBUI_TS_AUTHKEY`, `VK_OPENWEBUI`, `WEBUI_SECRET_KEY` | `openwebui-secrets.service` (feeds the `openwebui` quadlet pod) |
 | `bifrost` | `BIFROST_TS_AUTHKEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `SUBQ_API_KEY`, `BIFROST_ADMIN_PASSWORD`, `VK_*` | `bifrost-secrets.service` (feeds the `bifrost` quadlet pod) |
 | `unifi-snmp` | `UNIFI_SNMP_USER`, `UNIFI_SNMP_PASSWORD` | SNMP collector on the observability host (resolved by hand for now) |
@@ -154,7 +154,7 @@ than through a user-level BWS token or a keyring:
 
 A third invocation — `secretspec run -P production -S developer --
 scripts/populate-host-secrets.sh developer <operator-user>` — runs on every
-host and writes:
+NixOS host and writes:
 
 - `/run/secrets/git-signing-key` (0400, owned by `my.baseUsername`) → loaded
   into the session ssh-agent by `git-ssh-signing-key.service`
@@ -172,7 +172,15 @@ different key (`…aAs1` vs the `…4WNXv` named in `user.signingkey`).
 ### Git commit signing at login
 
 `commit.gpgsign = true` with `gpg.format = ssh` (dotfiles) needs the signing key
-in an agent. Two paths, in order:
+in an agent. Each platform loads it at login by its own mechanism, and neither
+covers the other: check both before removing or changing one.
+
+No fingerprint is involved on either platform. A reader may be sufficient, but
+is never required (BOX-384).
+
+#### Linux desktops
+
+Two paths, in order:
 
 1. **Keyring (steady state).** Run the *"Store git signing key in the keyring"*
    launcher once (applications menu); it copies the key from
@@ -187,6 +195,30 @@ in an agent. Two paths, in order:
 If signing breaks anyway, check `ssh-add -l`; if it prints "The agent has no
 identities", path 1 was never done, and `just secrets-refresh` followed by a
 fresh login reloads the fallback.
+
+#### macOS
+
+macOS runs its own ssh-agent, which is empty after every reboot. There is no
+`/run/secrets` and no gcr on a Mac, so the dotfiles fill the agent instead:
+
+- The LaunchAgent `com.cattivi.dotfiles.load-ssh-keys` runs
+  `~/.local/bin/load-ssh-keys` at login and every five minutes. It loads any
+  missing key from BWS and does nothing when all are present, so a login without
+  network or an agent restart repairs itself.
+- It reads the BWS token from the login keychain (item `bws_access_token`), the
+  same one the shell uses, and pipes each key from `bws` to `ssh-add`. No private
+  key is written to disk or to the keychain.
+- It loads three keys: `github-ssh-private-key` (commit signing and GitHub),
+  `ashebanow-ssh-private-key` and `cattivi-unifi-ssh-private-key`.
+- `.zshenv` points a shell with no working socket, such as a Rex terminal, at
+  that agent.
+
+If signing breaks, look at `ssh-add -l` and `~/Library/Logs/load-ssh-keys.log`.
+
+Until 2026-11-20 a shell function in the dotfiles did this job. It was removed
+(BOX-301) on the assumption that every desktop had a gcr agent. miraclemax
+kept working on keys already in memory and lost signing at its next reboot, five
+weeks later. A change here is only proven after a reboot.
 
 ### Home Manager activation (chezmoi) — systemd-credential consumer
 
@@ -306,7 +338,8 @@ fetch secrets from BWS — API keys are expected in the environment already:
 | `bifrost-tailscale-auth-key` | bifrost tailscale sidecar (the `ai` node) |
 | `bifrost-admin-password` | bifrost dashboard / `/api` admin password (username `admin`, literal in `bifrost-config.json`); also the reliability gate (`dev` scope) |
 | `linear-mcp-api-key` | `linear` CLI on lumquat (`dev` scope → `/run/secrets/linear-api-key`); also the Darwin `secrets.sh` cache (dotfiles). Name predates the MCP → CLI move. |
-| `github-ssh-private-key` | git commit signing (`developer` scope → `/run/secrets/git-signing-key`). This is the `…4WNXv` key; `ashebanow-ssh-private-key` is a different one. |
+| `github-ssh-private-key` | git commit signing (`developer` scope → `/run/secrets/git-signing-key`). This is the `…4WNXv` key; `ashebanow-ssh-private-key` is a different one. Also GitHub access on the Macs. |
+| `ashebanow-ssh-private-key`, `cattivi-unifi-ssh-private-key` | general SSH and UniFi keys, loaded into the agent on the Macs only (dotfiles, `load-ssh-keys`) |
 | `unifi-snmp-user`, `unifi-snmp-password` | SNMPv3 credentials for UniFi devices (`unifi-snmp` scope) |
 | `pushover-app-token` | Pushover application token for alert delivery (`alerting` scope) |
 | `pushover-user-key` | Pushover user key of the phone receiving alerts (`alerting` scope) |
