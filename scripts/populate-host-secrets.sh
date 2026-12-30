@@ -121,7 +121,7 @@ case "${1:-host}" in
     ;;
   dev)
     [[ -n "${2:-}" ]] || fail "dev mode needs the operator user as its second argument"
-    write_user LINEAR_API_KEY /run/secrets/linear-api-key "$2"
+    # write_user LINEAR_API_KEY /run/secrets/linear-api-key "$2"
     write_user VK_PI /run/secrets/vk-pi "$2"
     write_user VK_GATE /run/secrets/vk-gate "$2"
     write_user BIFROST_ADMIN_PASSWORD /run/secrets/bifrost-admin-password "$2"
