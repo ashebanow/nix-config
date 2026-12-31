@@ -3,9 +3,9 @@
 #
 # Why this exists: not usable from nixpkgs. nixpkgs has no package, and
 # upstream publishes no binary cache, so without our own cache each host would
-# compile the Rust proxy itself. Exposing it as `pkgs.ncro` lets
-# scripts/cache-push.sh push it to cattivi-public like our other from-source
-# builds, and the cache modules
+# compile the Rust proxy itself. Exposing it as `pkgs.ncro` puts it on the
+# cattivi-public push list (modules/infra/cache-packages.nix) like our other
+# from-source builds, and the cache modules
 # (modules/infra/nix/caches.nix, modules/infra/darwin-builder.nix) run this
 # same package, so what is pushed is what is substituted.
 #

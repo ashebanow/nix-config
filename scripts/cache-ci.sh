@@ -40,31 +40,45 @@ entries="$(
 
 todo=()
 while IFS=$'\t' read -r out attr; do
+  [[ -n "$out" ]] || continue # an empty list still reads as one blank line
   if nix path-info --store "https://$CACHE.cachix.org" "$out" >/dev/null 2>&1; then
     echo "cache-ci: $(basename "$out") already in $CACHE"
   else
-    todo+=("$flake#legacyPackages.$system.cachePush.$attr")
+    todo+=("$attr")
   fi
 done <<<"$entries"
 
 ((${#todo[@]})) || { echo "cache-ci: nothing to build for $system"; exit 0; }
 
-echo "cache-ci: building ${#todo[@]} package(s) for $system"
-paths="$(nix build --no-link --print-out-paths "${todo[@]}")"
-built=()
-while read -r path; do built+=("$path"); done <<<"$paths"
-
-if [[ -z "${CACHIX_AUTH_TOKEN:-}" ]]; then
-  # In CI (GitHub sets CI=true) a missing token is a misconfiguration, not a
-  # dry run: fail where it will be seen.
-  if [[ -n "${CI:-}" ]]; then
-    echo "cache-ci: CACHIX_AUTH_TOKEN is not set; add it as an Actions secret" >&2
-    exit 1
-  fi
-  echo "cache-ci: no CACHIX_AUTH_TOKEN; built but not pushed:"
-  printf '  %s\n' "${built[@]}"
-  exit 0
+# In CI (GitHub sets CI=true) a missing token is a misconfiguration, not a dry
+# run: fail before spending an hour on builds that cannot be pushed.
+if [[ -z "${CACHIX_AUTH_TOKEN:-}" && -n "${CI:-}" ]]; then
+  echo "cache-ci: CACHIX_AUTH_TOKEN is not set; add it as an Actions secret" >&2
+  exit 1
 fi
 
-echo "cache-ci: pushing ${#built[@]} path(s) to $CACHE"
-cachix push "$CACHE" "${built[@]}"
+# One package at a time, each pushed as soon as it is built: a failed or slow
+# immurok build must not keep ncro and linear-cli out of the cache. Any failure
+# still fails the job, after the rest have been pushed.
+failed=()
+for attr in "${todo[@]}"; do
+  echo "cache-ci: building $attr ($system)"
+  if ! path="$(nix build --no-link --print-out-paths "$flake#legacyPackages.$system.cachePush.$attr")"; then
+    failed+=("$attr (build)")
+    continue
+  fi
+  # $path unquoted on purpose: a package with several outputs prints one path
+  # per line, and store paths hold no spaces.
+  # shellcheck disable=SC2086
+  if [[ -z "${CACHIX_AUTH_TOKEN:-}" ]]; then
+    echo "cache-ci: no CACHIX_AUTH_TOKEN; built but not pushed:" $path
+  elif ! cachix push "$CACHE" $path; then
+    failed+=("$attr (push)")
+  fi
+done
+
+if ((${#failed[@]})); then
+  echo "cache-ci: failed:" >&2
+  printf '  %s\n' "${failed[@]}" >&2
+  exit 1
+fi

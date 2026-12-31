@@ -24,7 +24,9 @@ name: cache
 # set in any module can change a package's derivation.
 #
 # Only `push` to main and manual runs, never `pull_request`: the job holds the
-# Cachix push token, and a PR from a fork must not reach it.
+# Cachix push token, and a PR from a fork must not reach it. A manual run can
+# name any branch, so the job itself also requires main: an unmerged branch's
+# builds are not what the hosts install.
 on:
   push:
     branches: [main]
@@ -47,12 +49,15 @@ jobs:
             system: x86_64-linux
           - os: macos-latest
             system: aarch64-darwin
+    if: github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.os }}
-    # Per platform: a newer push supersedes an older one's build; whatever the
-    # older one already pushed stays pushed.
+    # Per platform, one run at a time, and a running one is never cancelled:
+    # cancelling would restart a long immurok build from zero on every push to
+    # main, and frequent pushes could keep it from ever finishing. A run that
+    # waits sees the newer commit, and skips whatever the earlier one pushed.
     concurrency:
-      group: cache-${{ github.ref }}-${{ matrix.system }}
-      cancel-in-progress: true
+      group: cache-${{ matrix.system }}
+      cancel-in-progress: false
     # immurok is a ~200-crate Rust build; the rest are minutes.
     timeout-minutes: 120
     steps:

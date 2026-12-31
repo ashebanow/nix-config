@@ -16,7 +16,7 @@
 #     /run/secrets/vk-pi               -> `pi` gateway wrapper (attribution.sh) (0400 <operator-user>)
 #     /run/secrets/vk-gate             -> `just reliability-gate`             (0400 <operator-user>)
 #     /run/secrets/bifrost-admin-password -> `just reliability-gate` /api/logs (0400 <operator-user>)
-#     /run/secrets/cachix-auth-token   -> scripts/cache-push.sh (`just switch`) (0400 <operator-user>)
+#     /run/secrets/cachix-auth-token   -> scripts/cache-push.sh (manual `just cache-push`) (0400 <operator-user>)
 #
 # ... and one more invocation with the developer scope, on every host:
 #

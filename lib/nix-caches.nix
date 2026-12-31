@@ -25,8 +25,8 @@
 let
   caches = [
     # The cattivi homelab's public cache: this repo's own from-source overlay
-    # builds (the PACKAGES list in scripts/cache-push.sh, ncro among them),
-    # pushed by that script (BOX-387).
+    # builds (modules/infra/cache-packages.nix, ncro among them), pushed by CI
+    # on every push to main (.github/workflows/cache.yml, BOX-387).
     {
       url = "https://cattivi-public.cachix.org";
       key = "cattivi-public.cachix.org-1:qQQ8FHPoEibPtL1FTZTmVbUL78KW2zCRk+LZPsRiwQ4=";

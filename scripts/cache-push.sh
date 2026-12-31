@@ -46,21 +46,32 @@ if [[ -z "${CACHIX_AUTH_TOKEN:-}" && -r "$TOKEN_FILE" ]]; then
   export CACHIX_AUTH_TOKEN
 fi
 
-system="$(nix eval --impure --raw --expr builtins.currentSystem)"
-# "<package>\t<store path>" lines, printed by nix itself (no jq on the NixOS hosts).
-entries="$(nix eval --raw "$flake#legacyPackages.$system.cachePush.$host" \
-  --apply 'ps: builtins.concatStringsSep "\n" (builtins.attrValues (builtins.mapAttrs (n: p: "${n}\t${p.outPath}") ps))' 2>/dev/null)" ||
-  warn "$host has no package set in legacyPackages.$system.cachePush"
+# The host's own system, not this machine's: `just cache-push lumquat` from a
+# Mac must look at lumquat's (x86_64-linux) package set.
+system=""
+for kind in nixosConfigurations darwinConfigurations; do
+  system="$(nix eval --raw "$flake#$kind.$host.pkgs.stdenv.hostPlatform.system" 2>/dev/null)" && break
+  system=""
+done
+[[ -n "$system" ]] || warn "$host is not a host in this flake"
 
+set="$flake#legacyPackages.$system.cachePush.$host"
+names="$(nix eval --raw "$set" --apply 'ps: builtins.concatStringsSep " " (builtins.attrNames ps)')" ||
+  warn "could not evaluate $set"
+
+# Each package on its own, so one that fails to evaluate is skipped alone.
 paths=()
-while IFS=$'\t' read -r pkg out; do
-  [[ -n "$pkg" ]] || continue
+for pkg in $names; do
+  out="$(nix eval --raw "$set.$pkg.outPath")" || {
+    echo "cache-push: $pkg does not evaluate for $host — skipped"
+    continue
+  }
   if nix path-info "$out" >/dev/null 2>&1; then
     paths+=("$out")
   else
     echo "cache-push: $pkg not built on this host — skipped"
   fi
-done <<<"$entries"
+done
 
 ((${#paths[@]})) || { echo "cache-push: nothing to push"; exit 0; }
 

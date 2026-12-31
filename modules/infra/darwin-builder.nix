@@ -77,7 +77,7 @@ let
   claudeCodeOverlay = import ../../lib/overlays/claude-code.nix;
 
   # ncro, the binary-cache proxy below, from upstream's flake, as `pkgs.ncro`
-  # so scripts/cache-push.sh can push it. See the overlay header.
+  # so it can go on the cattivi-public push list. See the overlay header.
   ncroOverlay = import ../../lib/overlays/ncro.nix { inherit (inputs) ncro; };
 
   # Binary caches for the darwin hosts, routed through a local ncro proxy:
@@ -113,7 +113,7 @@ let
               # Only acts when nix-darwin manages nix.conf, which it does not
               # here; the keys go into customSettings below instead.
               addUpstreamPublicKeys = false;
-              # pkgs.ncro (ncroOverlay): the build scripts/cache-push.sh pushes.
+              # pkgs.ncro (ncroOverlay): the build CI pushes to cattivi-public.
               package = pkgs.ncro;
               settings = {
                 server.listen = "127.0.0.1:${toString caches.ncroPort}";

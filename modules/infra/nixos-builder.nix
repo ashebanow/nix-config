@@ -50,7 +50,8 @@ let
     # Provides `immurok`, consumed by modules/features/immurok.nix.
     (import ../../lib/overlays/immurok.nix)
     # ncro, the binary-cache proxy, from upstream's flake. Provides `ncro`,
-    # run by modules/infra/nix/caches.nix and pushed by scripts/cache-push.sh.
+    # run by modules/infra/nix/caches.nix and pushed to cattivi-public
+    # (modules/infra/cache-packages.nix).
     (import ../../lib/overlays/ncro.nix { inherit (inputs) ncro; })
   ];
 

@@ -23,7 +23,7 @@ in
     # connection (Type=notify).
     socketActivation = true;
     port = nixCaches.ncroPort;
-    # pkgs.ncro (lib/overlays/ncro.nix): the build scripts/cache-push.sh pushes.
+    # pkgs.ncro (lib/overlays/ncro.nix): the build CI pushes to cattivi-public.
     package = pkgs.ncro;
     # The keys are set below, from the same list.
     addUpstreamPublicKeys = false;
