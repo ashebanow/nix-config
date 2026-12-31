@@ -81,9 +81,8 @@ let
   ncroOverlay = import ../../lib/overlays/ncro.nix { inherit (inputs) ncro; };
 
   # Binary caches for the darwin hosts, routed through a local ncro proxy:
-  # the same list as the NixOS hosts (lib/nix-caches.nix), minus FlakeHub,
-  # which Determinate Nix's own nix.conf already carries, and the caches that
-  # only serve yuzu's desktop session.
+  # the same list as the NixOS hosts (lib/nix-caches.nix), minus the caches
+  # that only serve yuzu's desktop session.
   caches = import ../../lib/nix-caches.nix;
   darwinCaches = caches.darwin;
 

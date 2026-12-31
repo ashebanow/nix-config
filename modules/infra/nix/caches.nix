@@ -10,19 +10,22 @@
   ...
 }:
 let
-  caches = (import ../../../lib/nix-caches.nix).nixos;
-  inherit (import ../../../lib/nix-caches.nix) ncroPort;
+  nixCaches = import ../../../lib/nix-caches.nix;
+  caches = nixCaches.nixos;
 in
 {
   imports = [ inputs.ncro.nixosModules.default ];
 
   services.ncro = {
     enable = true;
-    port = ncroPort;
+    # systemd holds the listening socket from early boot, so the nix daemon's
+    # first lookup cannot race ncro's start-up; ncro starts on that first
+    # connection (Type=notify).
+    socketActivation = true;
+    port = nixCaches.ncroPort;
     # pkgs.ncro (lib/overlays/ncro.nix): the build scripts/cache-push.sh pushes.
     package = pkgs.ncro;
-    # The keys are set below, from the same list, together with the key of the
-    # direct (FlakeHub) cache that ncro never sees.
+    # The keys are set below, from the same list.
     addUpstreamPublicKeys = false;
     settings = {
       inherit (caches) upstreams;
@@ -37,12 +40,5 @@ in
     # after ncro on every miss.
     substituters = lib.mkForce caches.substituters;
     inherit (caches) trusted-substituters trusted-public-keys;
-  };
-
-  # The daemon substitutes through ncro, so starting builds before the proxy is
-  # up would make the first lookups fail.
-  systemd.services.nix-daemon = {
-    wants = [ "ncro.service" ];
-    after = [ "ncro.service" ];
   };
 }

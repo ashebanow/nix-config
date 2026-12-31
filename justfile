@@ -402,7 +402,7 @@ dotfiles:
 # half of BOX-387. Warns and exits 0 on any failure, so it will be safe there.
 # See scripts/cache-push.sh.
 #
-# Push this host's from-source builds (immurok) to cattivi-public
+# Push this host's from-source builds (scripts/cache-push.sh PACKAGES) to cattivi-public
 [group('nix')]
 cache-push host="":
     {{justfile_directory()}}/scripts/cache-push.sh {{host}}

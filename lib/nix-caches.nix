@@ -11,27 +11,22 @@
 # signature against `trusted-public-keys`: the proxy can route requests, but it
 # cannot make Nix accept a path that no listed key signed.
 #
+# FlakeHub is not in this list. Determinate's own /etc/nix/nix.conf adds it, on
+# both platforms, as an extra substituter with its keys, so Nix queries it
+# directly alongside ncro. That is also the only way it can work: FlakeHub needs
+# a login that determinate-nixd keeps internally (modules/infra/nix/flakehub.nix),
+# and ncro cannot use it.
+#
 # Fields:
 #   url      the cache. Its order in this list sets ncro's tie-break priority.
 #   key      its signing key, for trusted-public-keys.
-#   darwin   also used by the Darwin hosts. Their Determinate nix.conf already
-#            carries FlakeHub, and the dux/noctalia caches serve only yuzu's
-#            desktop session.
-#   direct   Nix queries this cache itself instead of going through ncro.
-#            Only FlakeHub: it needs a login that determinate-nixd keeps
-#            internally (modules/infra/nix/flakehub.nix), and ncro cannot use
-#            that login.
+#   darwin   also used by the Darwin hosts. The dux and noctalia caches serve
+#            only yuzu's desktop session.
 let
   caches = [
-    {
-      url = "https://cache.flakehub.com";
-      key = "cache.flakehub.com-3:hJuILl5sVK4iKm86JzgdXW12Y2Hwd5G07qKtHTOcDCM=";
-      darwin = false;
-      direct = true;
-    }
     # The cattivi homelab's public cache: this repo's own from-source overlay
-    # builds (immurok), pushed by scripts/cache-push.sh at the tail of
-    # `just switch` (BOX-387).
+    # builds (the PACKAGES list in scripts/cache-push.sh, ncro among them),
+    # pushed by that script (BOX-387).
     {
       url = "https://cattivi-public.cachix.org";
       key = "cattivi-public.cachix.org-1:qQQ8FHPoEibPtL1FTZTmVbUL78KW2zCRk+LZPsRiwQ4=";
@@ -75,14 +70,7 @@ let
     }
   ];
 
-  withDefaults = map (
-    c:
-    {
-      darwin = true;
-      direct = false;
-    }
-    // c
-  ) caches;
+  withDefaults = map (c: { darwin = true; } // c) caches;
 
   # Loopback only. 8080, ncro's default, is taken on lumquat by the llama-server
   # containers (modules/features/llm.nix).
@@ -90,42 +78,36 @@ let
   ncroUrl = "http://127.0.0.1:${toString ncroPort}";
 
   # The nix.conf settings and ncro config for one platform's set of caches.
-  forCaches =
-    selected:
-    let
-      proxied = builtins.filter (c: !c.direct) selected;
-      direct = builtins.filter (c: c.direct) selected;
-    in
-    {
-      # ncro's [[upstreams]]. Lower priority wins a near-tie (within 10%
-      # latency), so list order still breaks ties between equally fast caches.
-      upstreams = builtins.genList (
-        i:
-        let
-          c = builtins.elemAt proxied i;
-        in
-        {
-          inherit (c) url;
-          priority = (i + 1) * 10;
-          public_key = c.key;
-        }
-      ) (builtins.length proxied);
+  forCaches = selected: {
+    # ncro's [[upstreams]]. Lower priority wins a near-tie (within 10%
+    # latency), so list order still breaks ties between equally fast caches.
+    upstreams = builtins.genList (
+      i:
+      let
+        c = builtins.elemAt selected i;
+      in
+      {
+        inherit (c) url;
+        priority = (i + 1) * 10;
+        public_key = c.key;
+      }
+    ) (builtins.length selected);
 
-      # Every substituter goes through ncro, apart from the direct caches. The
-      # upstream README asks for ncro to be the only substituter: each extra one
-      # is another serial lookup on every miss.
-      substituters = [ ncroUrl ] ++ map (c: c.url) direct;
+    # ncro is the only substituter this repo sets; the upstream README asks for
+    # that, since each extra one is another serial lookup on every miss.
+    substituters = [ ncroUrl ];
 
-      # The upstream URLs stay trusted, so a trusted user can still bypass the
-      # proxy if it is down:
-      #   nix build --option substituters "https://cache.nixos.org …"
-      trusted-substituters = [ ncroUrl ] ++ map (c: c.url) selected;
+    # The upstream URLs stay trusted, so a trusted user can still bypass the
+    # proxy if it is down (and roll back with the previous generation, which
+    # needs no substitution):
+    #   nix build --option substituters "https://cache.nixos.org …"
+    trusted-substituters = [ ncroUrl ] ++ map (c: c.url) selected;
 
-      trusted-public-keys = map (c: c.key) selected;
-    };
+    trusted-public-keys = map (c: c.key) selected;
+  };
 in
 {
-  inherit ncroPort ncroUrl;
+  inherit ncroPort;
   nixos = forCaches withDefaults;
   darwin = forCaches (builtins.filter (c: c.darwin) withDefaults);
 }

@@ -50,7 +50,7 @@
     #
     # `master`, not `stable`, and NO `inputs.nixpkgs.follows` — both for the
     # binary cache. Upstream's CI pushes to nix-cache.duxlabs.dev
-    # (modules/infra/nix/caches.nix), but only `master` builds stay cached:
+    # (lib/nix-caches.nix), but only `master` builds stay cached:
     # a `stable` commit's dms-shell was already pruned when checked
     # (2026-12-07), and a follows changes every derivation hash, so either one
     # turns yuzu's switch into a local Qt/C++ build of dux-qt-base, dux-files
@@ -189,7 +189,7 @@
     #
     # NO `inputs.nixpkgs.follows`, for the same reason as noctalia: CI builds
     # every package against the flake's own pinned nixpkgs-unstable and pushes
-    # it to cache.numtide.com (already in modules/infra/nix/caches.nix). A
+    # it to cache.numtide.com (already in lib/nix-caches.nix). A
     # follows changes every derivation hash and turns each bump into a local
     # build. The second nixpkgs in flake.lock is the price, and nothing else
     # consumes it.
