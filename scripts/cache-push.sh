@@ -27,10 +27,16 @@
 # a host that does not install a package skips it. Cachix itself skips paths
 # the cache already holds, so a switch that changed nothing uploads nothing.
 #
-# Token: /run/secrets/cachix-auth-token, written by host-secrets-populate from
-# the `dev` secretspec scope (operator-readable, like linear-api-key — the
-# operator-tool pattern, docs/adr/0001). CACHIX_AUTH_TOKEN in the environment
-# wins if already set. Signing is server-side; no local signing key is used.
+# Token, first found wins:
+#   1. CACHIX_AUTH_TOKEN in the environment.
+#   2. /run/secrets/cachix-auth-token: the NixOS hosts, written by
+#      host-secrets-populate from the `dev` secretspec scope (operator-readable,
+#      like linear-api-key — the operator-tool pattern, docs/adr/0001).
+#   3. cachix's own config (~/.config/cachix/cachix.dhall, from
+#      `cachix authtoken`): the Macs, which have no /run/secrets. cachix reads it
+#      itself; this script never opens it.
+# With none of them the push fails, and that failure is the warning. Signing is
+# server-side; no local signing key is used.
 set -uo pipefail
 
 CACHE=cattivi-public
@@ -44,8 +50,7 @@ warn() { echo "cache-push: warning: $* — $CACHE not updated" >&2; exit 0; }
 
 command -v cachix >/dev/null || warn "cachix is not on PATH"
 
-if [[ -z "${CACHIX_AUTH_TOKEN:-}" ]]; then
-  [[ -r "$TOKEN_FILE" ]] || warn "no CACHIX_AUTH_TOKEN and $TOKEN_FILE is not readable"
+if [[ -z "${CACHIX_AUTH_TOKEN:-}" && -r "$TOKEN_FILE" ]]; then
   CACHIX_AUTH_TOKEN="$(<"$TOKEN_FILE")"
   export CACHIX_AUTH_TOKEN
 fi
@@ -79,5 +84,7 @@ log="$(mktemp -t cache-push.XXXXXX.log)"
 if cachix push "$CACHE" "${paths[@]}" 2>"$log"; then
   rm -f "$log"
 else
+  [[ -n "${CACHIX_AUTH_TOKEN:-}" ]] ||
+    echo "cache-push: no CACHIX_AUTH_TOKEN or $TOKEN_FILE; on a Mac, run \`cachix authtoken\` once" >&2
   warn "cachix push failed (details: $log)"
 fi
