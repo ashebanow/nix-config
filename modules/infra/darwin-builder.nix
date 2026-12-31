@@ -76,33 +76,16 @@ let
   # ~/.local. See the overlay header.
   claudeCodeOverlay = import ../../lib/overlays/claude-code.nix;
 
-  # Binary caches for the darwin hosts — same set as the NixOS hosts
-  # (modules/infra/nix/caches.nix), minus flakehub and
-  # install.determinate.systems which Determinate Nix's own nix.conf
-  # already carries.
-  darwinCaches =
-    let
-      substituters = [
-        "https://cattivi-public.cachix.org"
-        "https://nix-community.cachix.org"
-        "https://cache.numtide.com"
-        "https://cache.nixos.org/"
-        "https://devenv.cachix.org"
-      ];
-      keys = [
-        "cattivi-public.cachix.org-1:qQQ8FHPoEibPtL1FTZTmVbUL78KW2zCRk+LZPsRiwQ4="
-        "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
-        "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
-        # Current cache.nixos.org signing key (rotated Jan 2020); the old
-        # `hydra.nixos.org-1:CNHJZBh9K4tP3EKF6FkkgeVYsS3ohTl+oS0Qa8bezVs=` key
-        # is retired and no longer validates anything on the cache.
-        "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
-        "devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw="
-      ];
-    in
-    {
-      inherit substituters keys;
-    };
+  # ncro, the binary-cache proxy below, from upstream's flake, as `pkgs.ncro`
+  # so scripts/cache-push.sh can push it. See the overlay header.
+  ncroOverlay = import ../../lib/overlays/ncro.nix { inherit (inputs) ncro; };
+
+  # Binary caches for the darwin hosts, routed through a local ncro proxy:
+  # the same list as the NixOS hosts (lib/nix-caches.nix), minus FlakeHub,
+  # which Determinate Nix's own nix.conf already carries, and the caches that
+  # only serve yuzu's desktop session.
+  caches = import ../../lib/nix-caches.nix;
+  darwinCaches = caches.darwin;
 
   # One nix-homebrew + determinate + home-manager block per host, keyed
   # by the mac username that owns the Homebrew prefix and home directory.
@@ -117,6 +100,30 @@ let
       modules = [
         ../../lib/my-options-module.nix
         determinate.darwinModules.default
+        inputs.ncro.darwinModules.default
+        (
+          { pkgs, ... }:
+          {
+            # The local proxy that determinateNix.customSettings below sends every
+            # substituter lookup to. It runs as the launchd daemon `ncro`, user
+            # _ncro, and logs to /var/lib/ncro/ncro.log, which nothing rotates:
+            # hence `warn`, since the default `info` logs each lookup.
+            services.ncro = {
+              enable = true;
+              port = caches.ncroPort;
+              # Only acts when nix-darwin manages nix.conf, which it does not
+              # here; the keys go into customSettings below instead.
+              addUpstreamPublicKeys = false;
+              # pkgs.ncro (ncroOverlay): the build scripts/cache-push.sh pushes.
+              package = pkgs.ncro;
+              settings = {
+                server.listen = "127.0.0.1:${toString caches.ncroPort}";
+                inherit (darwinCaches) upstreams;
+                logging.level = "warn";
+              };
+            };
+          }
+        )
         {
           # Determinate Nixd owns /etc/nix/nix.conf outright (it
           # regenerates it and already `!include`s nix.custom.conf).
@@ -142,8 +149,8 @@ let
                 "@admin"
               ];
               inherit (darwinCaches) substituters;
-              "trusted-substituters" = darwinCaches.substituters;
-              "trusted-public-keys" = darwinCaches.keys;
+              "trusted-substituters" = darwinCaches.trusted-substituters;
+              "trusted-public-keys" = darwinCaches.trusted-public-keys;
             };
 
             # ── No cross-building for Linux (BOX-343) ──────────────────
@@ -203,6 +210,7 @@ let
             bwsOverlay
             llmAgentsOverlay
             claudeCodeOverlay
+            ncroOverlay
           ];
         }
         nix-homebrew.darwinModules.nix-homebrew

@@ -230,6 +230,16 @@
       url = "git+https://codeberg.org/nouritsu/direnvis?rev=fb19b5ae2e9f6fe9bffe4577e1763e55b6e533c0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # ncro: the local binary-cache proxy every host substitutes through, so a
+    # narinfo lookup goes to all the caches in parallel (lib/nix-caches.nix).
+    # Not in nixpkgs. Pinned to a release tag; bump by changing it. Upstream
+    # publishes no binary cache, so sharing our nixpkgs costs nothing. Supplies
+    # nixosModules.default and darwinModules.default.
+    ncro = {
+      url = "github:manic-systems/ncro/v2.5.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
