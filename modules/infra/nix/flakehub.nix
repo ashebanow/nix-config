@@ -1,6 +1,7 @@
 # FlakeHub cache authentication for determinate-nixd.
 #
-# cache.flakehub.com is an active substituter (see ./caches.nix) but requires a
+# cache.flakehub.com is an active substituter (Determinate's own nix.conf adds
+# it; lib/nix-caches.nix says why it bypasses ncro) but requires a
 # FlakeHub login. determinate-nixd stores auth state itself over its daemon
 # socket — there is no nix.conf knob for it. This module provisions the
 # FlakeHub token from BWS (via the shared secretspec `host` scope, materialized

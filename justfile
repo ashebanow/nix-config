@@ -397,15 +397,26 @@ dotfiles:
 
 # ===== CACHE =====
 
-# Manual for now: `just switch` does not call it yet — that call belongs in
-# the global ~/.justfile (chezmoi, home/dot_justfile.tmpl), the unfinished
-# half of BOX-387. Warns and exits 0 on any failure, so it will be safe there.
-# See scripts/cache-push.sh.
+# The manual fallback: CI builds and pushes these packages on every push to
+# main (.github/workflows/cache.yml, BOX-387). Use this for a build CI has not
+# made, such as one from an unmerged branch. Pushes only what this host has
+# already built, and warns and exits 0 on any failure. See scripts/cache-push.sh.
 #
-# Push this host's from-source builds (immurok) to cattivi-public
+# Push this host's from-source builds (modules/infra/cache-packages.nix) to cattivi-public
 [group('nix')]
 cache-push host="":
     {{justfile_directory()}}/scripts/cache-push.sh {{host}}
+
+# ===== INPUTS =====
+
+# Flake inputs pinned to a release tag (ncro, disko, quadlet-nix) are never
+# moved by `nix flake update`; this lists the ones upstream has released past.
+# Exit 1 when one has, 2 when a lookup failed. See scripts/pinned-inputs.py.
+#
+# Report tag-pinned flake inputs with a newer upstream release
+[group('nix')]
+pinned-inputs:
+    {{justfile_directory()}}/scripts/pinned-inputs.py
 
 # ===== MISC =====
 

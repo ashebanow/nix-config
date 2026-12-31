@@ -1,0 +1,81 @@
+name: cache
+
+# Build the packages this repo compiles from source and push them to
+# cattivi-public, the homelab's public Cachix cache (BOX-387). The list, and
+# why each package is on it, is in modules/infra/cache-packages.nix.
+#
+# Running here rather than on a host is the point: the push happens on the
+# commit that changes a package, so the first host to switch already gets a
+# cache hit, however it switches (`just switch`, `nh os switch`, a
+# `--target-host` deploy). scripts/cache-push.sh remains as a manual fallback.
+#
+# One job per platform the hosts run: x86_64-linux (the NixOS hosts) and
+# aarch64-darwin (the Macs; GitHub's macos-latest is Apple Silicon).
+#
+# The Linux job is interim. ADR 0009 moves our CI onto Forgejo's local runners
+# on calamansi and keeps only macOS on GitHub-hosted runners; that platform
+# (BOX-409) does not exist yet. When it does, the x86_64-linux job moves there
+# and this file keeps only the macOS one. scripts/cache-ci.sh does not care
+# which runner calls it, so the port is the workflow alone.
+#
+# Each job builds the exact attributes its hosts install and skips any path the
+# cache already holds, so a push that changes no package costs one evaluation.
+# That is why the trigger is broad (any change outside docs): a nixpkgs config
+# set in any module can change a package's derivation.
+#
+# Only `push` to main and manual runs, never `pull_request`: the job holds the
+# Cachix push token, and a PR from a fork must not reach it. A manual run can
+# name any branch, so the job itself also requires main: an unmerged branch's
+# builds are not what the hosts install.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    name: build and push (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            system: x86_64-linux
+          - os: macos-latest
+            system: aarch64-darwin
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.os }}
+    # Per platform, one run at a time, and a running one is never cancelled:
+    # cancelling would restart a long immurok build from zero on every push to
+    # main, and frequent pushes could keep it from ever finishing. A run that
+    # waits sees the newer commit, and skips whatever the earlier one pushed.
+    concurrency:
+      group: cache-${{ matrix.system }}
+      cancel-in-progress: false
+    # immurok is a ~200-crate Rust build; the rest are minutes.
+    timeout-minutes: 120
+    steps:
+      # Same pinned SHAs as format.yml, which explains the pinning.
+      #
+      #   actions/checkout              v5.1.0
+      #   determinate-nix-action        v3.24.4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+        with:
+          # The Determinate Nix the flake pins, as in format.yml.
+          source-tag: v3.24.1
+
+      # cachix from the flake's own nixpkgs pin, not a registry lookup.
+      - name: Build and push
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: nix shell --inputs-from . nixpkgs#cachix --command scripts/cache-ci.sh

@@ -49,6 +49,10 @@ let
     # The immurok fingerprint-key client, built from source (BOX-386).
     # Provides `immurok`, consumed by modules/features/immurok.nix.
     (import ../../lib/overlays/immurok.nix)
+    # ncro, the binary-cache proxy, from upstream's flake. Provides `ncro`,
+    # run by modules/infra/nix/caches.nix and pushed to cattivi-public
+    # (modules/infra/cache-packages.nix).
+    (import ../../lib/overlays/ncro.nix { inherit (inputs) ncro; })
   ];
 
   # mkNixosHost — build one NixOS host from hosts/<hostName>/.

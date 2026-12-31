@@ -55,7 +55,7 @@ jobs:
           # Without this, CI and the hosts disagree about the evaluator, and
           # that difference has bitten before: Determinate Nix 3.23.1 emitted a
           # JSON activity type nix-output-monitor could not parse. Bump this
-          # with `nix flake update determinate`.
+          # with `nix flake update determinate`, here and in cache.yml.
           source-tag: v3.24.1
 
       # Only the repository's own substituters and keys: the flake's

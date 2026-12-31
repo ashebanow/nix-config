@@ -5,35 +5,33 @@
 # Usage: scripts/cache-push.sh [<host>]      (default: this machine's hostname)
 #        just cache-push [<host>]
 #
-# Run by hand for now. It is meant to run at the tail of `just switch`, but
-# that call lives in the global ~/.justfile (chezmoi, home/dot_justfile.tmpl)
-# and is not wired yet (BOX-387). It never fails: every problem is a warning
-# naming the cache, and the exit status is 0, so a switch will never fail
-# because a cache is unreachable or a token is missing.
+# The manual fallback. CI pushes these packages on every push to main
+# (.github/workflows/cache.yml, scripts/cache-ci.sh); run this when a host has
+# built one CI has not, such as from an unmerged branch. It never fails: every
+# problem is a warning naming the cache, and the exit status is 0.
 #
-# What is pushed: the packages this repo builds from source through its own
-# overlays, which no public cache holds — rebuilding them is the cost a cache
-# exists to remove. Today that is:
-#
-#   immurok     lib/overlays/immurok.nix — a ~200-crate Rust workspace + C PAM module
-#   linear-cli  lib/overlays/linear-cli.nix — upstream's flake, which has no cache
-#
-# Add an attribute to PACKAGES when another overlay starts compiling. Binary
-# repackagings (bws, rex-patched) are not worth a cache entry.
+# What is pushed: the host's packages in the flake's cache list
+# (legacyPackages.<system>.cachePush.<host>, modules/infra/cache-packages.nix,
+# which says what is on it and why).
 #
 # Works on NixOS and nix-darwin hosts alike. A package is pushed only if its
 # output is already in the local store — the script never builds anything, so
 # a host that does not install a package skips it. Cachix itself skips paths
-# the cache already holds, so a switch that changed nothing uploads nothing.
+# the cache already holds, so a run that changed nothing uploads nothing.
 #
-# Token: /run/secrets/cachix-auth-token, written by host-secrets-populate from
-# the `dev` secretspec scope (operator-readable, like linear-api-key — the
-# operator-tool pattern, docs/adr/0001). CACHIX_AUTH_TOKEN in the environment
-# wins if already set. Signing is server-side; no local signing key is used.
+# Token, first found wins:
+#   1. CACHIX_AUTH_TOKEN in the environment.
+#   2. /run/secrets/cachix-auth-token: the NixOS hosts, written by
+#      host-secrets-populate from the `dev` secretspec scope (operator-readable,
+#      like linear-api-key — the operator-tool pattern, docs/adr/0001).
+#   3. cachix's own config (~/.config/cachix/cachix.dhall, from
+#      `cachix authtoken`): the Macs, which have no /run/secrets. cachix reads it
+#      itself; this script never opens it.
+# With none of them the push fails, and that failure is the warning. Signing is
+# server-side; no local signing key is used.
 set -uo pipefail
 
 CACHE=cattivi-public
-PACKAGES=(immurok linear-cli)
 TOKEN_FILE=/run/secrets/cachix-auth-token
 
 host="${1:-$(hostname -s)}"
@@ -43,22 +41,28 @@ warn() { echo "cache-push: warning: $* — $CACHE not updated" >&2; exit 0; }
 
 command -v cachix >/dev/null || warn "cachix is not on PATH"
 
-if [[ -z "${CACHIX_AUTH_TOKEN:-}" ]]; then
-  [[ -r "$TOKEN_FILE" ]] || warn "no CACHIX_AUTH_TOKEN and $TOKEN_FILE is not readable"
+if [[ -z "${CACHIX_AUTH_TOKEN:-}" && -r "$TOKEN_FILE" ]]; then
   CACHIX_AUTH_TOKEN="$(<"$TOKEN_FILE")"
   export CACHIX_AUTH_TOKEN
 fi
 
+# The host's own system, not this machine's: `just cache-push lumquat` from a
+# Mac must look at lumquat's (x86_64-linux) package set.
+system=""
+for kind in nixosConfigurations darwinConfigurations; do
+  system="$(nix eval --raw "$flake#$kind.$host.pkgs.stdenv.hostPlatform.system" 2>/dev/null)" && break
+  system=""
+done
+[[ -n "$system" ]] || warn "$host is not a host in this flake"
+
+set="$flake#legacyPackages.$system.cachePush.$host"
+names="$(nix eval --raw "$set" --apply 'ps: builtins.concatStringsSep " " (builtins.attrNames ps)')" ||
+  warn "could not evaluate $set"
+
+# Each package on its own, so one that fails to evaluate is skipped alone.
 paths=()
-for pkg in "${PACKAGES[@]}"; do
-  # The host's own package set, NixOS or nix-darwin: a Mac's build of a package
-  # is an aarch64-darwin one no other host can produce for it.
-  out=""
-  for kind in nixosConfigurations darwinConfigurations; do
-    out="$(nix eval --raw "$flake#$kind.$host.pkgs.$pkg.outPath" 2>/dev/null)" && break
-    out=""
-  done
-  [[ -n "$out" ]] || {
+for pkg in $names; do
+  out="$(nix eval --raw "$set.$pkg.outPath")" || {
     echo "cache-push: $pkg does not evaluate for $host — skipped"
     continue
   }
@@ -78,5 +82,7 @@ log="$(mktemp -t cache-push.XXXXXX.log)"
 if cachix push "$CACHE" "${paths[@]}" 2>"$log"; then
   rm -f "$log"
 else
+  [[ -n "${CACHIX_AUTH_TOKEN:-}" ]] ||
+    echo "cache-push: no CACHIX_AUTH_TOKEN or $TOKEN_FILE; on a Mac, run \`cachix authtoken\` once" >&2
   warn "cachix push failed (details: $log)"
 fi
