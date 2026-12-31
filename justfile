@@ -407,6 +407,17 @@ dotfiles:
 cache-push host="":
     {{justfile_directory()}}/scripts/cache-push.sh {{host}}
 
+# ===== INPUTS =====
+
+# Flake inputs pinned to a release tag (ncro, disko, quadlet-nix) are never
+# moved by `nix flake update`; this lists the ones upstream has released past.
+# Exit 1 when one has, 2 when a lookup failed. See scripts/pinned-inputs.py.
+#
+# Report tag-pinned flake inputs with a newer upstream release
+[group('nix')]
+pinned-inputs:
+    {{justfile_directory()}}/scripts/pinned-inputs.py
+
 # ===== MISC =====
 
 # Build the zmx binary (standalone, from the zmx repo)
