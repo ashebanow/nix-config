@@ -17,6 +17,7 @@
 #
 #   immurok     lib/overlays/immurok.nix — a ~200-crate Rust workspace + C PAM module
 #   linear-cli  lib/overlays/linear-cli.nix — upstream's flake, which has no cache
+#   ncro        lib/overlays/ncro.nix — the binary-cache proxy, upstream's flake, no cache
 #
 # Add an attribute to PACKAGES when another overlay starts compiling. Binary
 # repackagings (bws, rex-patched) are not worth a cache entry.
@@ -33,7 +34,7 @@
 set -uo pipefail
 
 CACHE=cattivi-public
-PACKAGES=(immurok linear-cli)
+PACKAGES=(immurok linear-cli ncro)
 TOKEN_FILE=/run/secrets/cachix-auth-token
 
 host="${1:-$(hostname -s)}"
