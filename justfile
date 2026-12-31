@@ -397,12 +397,12 @@ dotfiles:
 
 # ===== CACHE =====
 
-# Manual for now: `just switch` does not call it yet — that call belongs in
-# the global ~/.justfile (chezmoi, home/dot_justfile.tmpl), the unfinished
-# half of BOX-387. Warns and exits 0 on any failure, so it will be safe there.
-# See scripts/cache-push.sh.
+# The manual fallback: CI builds and pushes these packages on every push to
+# main (.github/workflows/cache.yml, BOX-387). Use this for a build CI has not
+# made, such as one from an unmerged branch. Pushes only what this host has
+# already built, and warns and exits 0 on any failure. See scripts/cache-push.sh.
 #
-# Push this host's from-source builds (scripts/cache-push.sh PACKAGES) to cattivi-public
+# Push this host's from-source builds (modules/infra/cache-packages.nix) to cattivi-public
 [group('nix')]
 cache-push host="":
     {{justfile_directory()}}/scripts/cache-push.sh {{host}}

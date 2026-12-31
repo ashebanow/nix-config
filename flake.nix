@@ -259,6 +259,7 @@
         ./modules/infra/nixos-builder.nix
         ./modules/infra/darwin-builder.nix
         ./modules/infra/darwin-sudo-local.nix
+        ./modules/infra/cache-packages.nix
       ];
 
       systems = [

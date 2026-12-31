@@ -5,27 +5,19 @@
 # Usage: scripts/cache-push.sh [<host>]      (default: this machine's hostname)
 #        just cache-push [<host>]
 #
-# Run by hand for now. It is meant to run at the tail of `just switch`, but
-# that call lives in the global ~/.justfile (chezmoi, home/dot_justfile.tmpl)
-# and is not wired yet (BOX-387). It never fails: every problem is a warning
-# naming the cache, and the exit status is 0, so a switch will never fail
-# because a cache is unreachable or a token is missing.
+# The manual fallback. CI pushes these packages on every push to main
+# (.github/workflows/cache.yml, scripts/cache-ci.sh); run this when a host has
+# built one CI has not, such as from an unmerged branch. It never fails: every
+# problem is a warning naming the cache, and the exit status is 0.
 #
-# What is pushed: the packages this repo builds from source through its own
-# overlays, which no public cache holds — rebuilding them is the cost a cache
-# exists to remove. Today that is:
-#
-#   immurok     lib/overlays/immurok.nix — a ~200-crate Rust workspace + C PAM module
-#   linear-cli  lib/overlays/linear-cli.nix — upstream's flake, which has no cache
-#   ncro        lib/overlays/ncro.nix — the binary-cache proxy, upstream's flake, no cache
-#
-# Add an attribute to PACKAGES when another overlay starts compiling. Binary
-# repackagings (bws, rex-patched) are not worth a cache entry.
+# What is pushed: the host's packages in the flake's cache list
+# (legacyPackages.<system>.cachePush.<host>, modules/infra/cache-packages.nix,
+# which says what is on it and why).
 #
 # Works on NixOS and nix-darwin hosts alike. A package is pushed only if its
 # output is already in the local store — the script never builds anything, so
 # a host that does not install a package skips it. Cachix itself skips paths
-# the cache already holds, so a switch that changed nothing uploads nothing.
+# the cache already holds, so a run that changed nothing uploads nothing.
 #
 # Token, first found wins:
 #   1. CACHIX_AUTH_TOKEN in the environment.
@@ -40,7 +32,6 @@
 set -uo pipefail
 
 CACHE=cattivi-public
-PACKAGES=(immurok linear-cli ncro)
 TOKEN_FILE=/run/secrets/cachix-auth-token
 
 host="${1:-$(hostname -s)}"
@@ -55,25 +46,21 @@ if [[ -z "${CACHIX_AUTH_TOKEN:-}" && -r "$TOKEN_FILE" ]]; then
   export CACHIX_AUTH_TOKEN
 fi
 
+system="$(nix eval --impure --raw --expr builtins.currentSystem)"
+# "<package>\t<store path>" lines, printed by nix itself (no jq on the NixOS hosts).
+entries="$(nix eval --raw "$flake#legacyPackages.$system.cachePush.$host" \
+  --apply 'ps: builtins.concatStringsSep "\n" (builtins.attrValues (builtins.mapAttrs (n: p: "${n}\t${p.outPath}") ps))' 2>/dev/null)" ||
+  warn "$host has no package set in legacyPackages.$system.cachePush"
+
 paths=()
-for pkg in "${PACKAGES[@]}"; do
-  # The host's own package set, NixOS or nix-darwin: a Mac's build of a package
-  # is an aarch64-darwin one no other host can produce for it.
-  out=""
-  for kind in nixosConfigurations darwinConfigurations; do
-    out="$(nix eval --raw "$flake#$kind.$host.pkgs.$pkg.outPath" 2>/dev/null)" && break
-    out=""
-  done
-  [[ -n "$out" ]] || {
-    echo "cache-push: $pkg does not evaluate for $host — skipped"
-    continue
-  }
+while IFS=$'\t' read -r pkg out; do
+  [[ -n "$pkg" ]] || continue
   if nix path-info "$out" >/dev/null 2>&1; then
     paths+=("$out")
   else
     echo "cache-push: $pkg not built on this host — skipped"
   fi
-done
+done <<<"$entries"
 
 ((${#paths[@]})) || { echo "cache-push: nothing to push"; exit 0; }
 
