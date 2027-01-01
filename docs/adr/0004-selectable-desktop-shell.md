@@ -35,7 +35,9 @@ We decided:
 
 ## What each shell actually needs
 
-Research write-up with sources: `docs/research/wayland-shells-noctalia-serpantinum.md`.
+Noctalia no longer runs in the niri session: since ADR 0010 it is the shell of
+its own umbriel session, started by Umbriel's autostart. Its dependency set
+below is unchanged by the move.
 
 **DankMaterialShell** shells out for its optional features, so its module adds
 `grim`, `slurp`, `satty`, `wl-clipboard`, `playerctl`, `brightnessctl` and
