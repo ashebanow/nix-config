@@ -1,5 +1,7 @@
 # Replacing `podman-compose` / `virtualisation.oci-containers` with Nix-native mechanisms
 
+> Status: current. Evidence for `docs/adr/0002-container-workloads-use-quadlet.md`.
+
 Research date: 2026-09-19. Evaluated against four workloads on lumquat (Strix Halo, gfx1151):
 GPU LLM model server, gateway, web UI, memory service. Source list at the end.
 
