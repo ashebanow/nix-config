@@ -1,5 +1,7 @@
 # Resilio Sync on NixOS: peer discovery, `known_hosts`, and the system-vs-user-service question
 
+> Status: current. Background for `modules/features/resilio.nix`.
+
 Research date: 2026-09-25. Context: `modules/features/resilio.nix` (host `yuzu`, x86_64-linux,
 nixpkgs unstable ~2026-09, Resilio Sync 3.1.1.1075) runs the stock `services.resilio` module. The
 daemon adopts the folder correctly (same `share_id`, valid 33-char secret, listens on TCP 4444,
