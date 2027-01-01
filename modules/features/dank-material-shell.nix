@@ -239,7 +239,7 @@
           #   NixOS hosts      /etc/nixos           (outside every root below:
           #                                          a real directory at depth 1
           #                                          under `/`, never walked)
-          #   macOS / non-NixOS ~/Development/nix/nix-config
+          #   macOS / non-NixOS ~/Development/homelab/nix-config
           #
           # So the only home-directory Nix tree on a NixOS box is whatever sits
           # under `~/Development`, and `~/Development/nix-config-resilio` is a

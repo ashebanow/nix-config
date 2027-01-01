@@ -9,7 +9,7 @@ Work is in **`wt-box338`** on branch **`feat/box-338-box338-overview`** @
 `a04454d`, pushed to origin, tree clean.
 
 ```sh
-cd /Users/ashebanow/Development/nix/nix-config/wt-box338
+cd /Users/ashebanow/Development/homelab/nix-config/wt-box338
 ```
 
 **Do not assume `main/` is on `main`.** The directory named `main/` is checked
@@ -22,12 +22,12 @@ This branch is **stacked on `feat/box-311-observability`**, not on `main`. Its
 merge base is `4826f75`. Of the 47 commits it carries over `origin/main`, only
 **four** are its own:
 
-| Commit | Contents | Exists elsewhere? |
-| --- | --- | --- |
-| `3e716ed` | BOX-338: Overview dashboard, `dashboardEntries`, host wiring, contract assertions | **No — this branch only** |
-| `ebc4be0` | these handoff notes | **No — this branch only** |
-| `004f602` | Darwin NLB fix | Yes, on `main` as `cb04d37` |
-| `a04454d` | determinate-nixd doc note | Yes, on `main` as `cb04d37` |
+| Commit    | Contents                                                                          | Exists elsewhere?           |
+| --------- | --------------------------------------------------------------------------------- | --------------------------- |
+| `3e716ed` | BOX-338: Overview dashboard, `dashboardEntries`, host wiring, contract assertions | **No — this branch only**   |
+| `ebc4be0` | these handoff notes                                                               | **No — this branch only**   |
+| `004f602` | Darwin NLB fix                                                                    | Yes, on `main` as `cb04d37` |
+| `a04454d` | determinate-nixd doc note                                                         | Yes, on `main` as `cb04d37` |
 
 The other 43 belong to `feat/box-311-observability` and are unmerged.
 
@@ -95,15 +95,15 @@ Wiped, bare NixOS installed, **headless**. The user added only `vim`, `jq` and
 password exists — it is a **one-time bootstrap credential**, not the steady
 state.
 
-| Fact | Value |
-| --- | --- |
-| LAN IP | **`10.40.0.61`** (confirmed live, responds to ping, SSH port 22 open) |
-| Subnet | `10.40.0.0/24` — the servers/storage side |
-| Tailscale | **not installed** |
-| Root FS | **not encrypted** (no LUKS, no TPM2) |
-| podman user | exists, **password only, no SSH key** |
-| podman password | BWS item `calamansi-podman-user-password` |
-| Tailscale auth key | BWS item `calamansi-tailscale-auth-key` |
+| Fact               | Value                                                                 |
+| ------------------ | --------------------------------------------------------------------- |
+| LAN IP             | **`10.40.0.61`** (confirmed live, responds to ping, SSH port 22 open) |
+| Subnet             | `10.40.0.0/24` — the servers/storage side                             |
+| Tailscale          | **not installed**                                                     |
+| Root FS            | **not encrypted** (no LUKS, no TPM2)                                  |
+| podman user        | exists, **password only, no SSH key**                                 |
+| podman password    | BWS item `calamansi-podman-user-password`                             |
+| Tailscale auth key | BWS item `calamansi-tailscale-auth-key`                               |
 
 ## The password question — answered, and no wiring needed
 
@@ -124,11 +124,11 @@ after all, for a reason worth writing down:
 
 **Bootstrap order, now verified against the live box (2026-11-26):**
 
-| Fact | Value |
-| --- | --- |
-| port 22 | open, answers `publickey,password,keyboard-interactive` |
-| port 2222 | closed until the first switch |
-| the repo's key | **not yet accepted** (`Permission denied (publickey)`) |
+| Fact           | Value                                                   |
+| -------------- | ------------------------------------------------------- |
+| port 22        | open, answers `publickey,password,keyboard-interactive` |
+| port 2222      | closed until the first switch                           |
+| the repo's key | **not yet accepted** (`Permission denied (publickey)`)  |
 
 So the first access is `ssh podman@10.40.0.61` with the BWS password, and the
 repo's key starts working only once the config is on the box. Nothing lands on
@@ -153,12 +153,12 @@ which corrects earlier comments that assumed they sat on different subnets.
 now declares systemd-boot on the `/boot` ESP (no LUKS/TPM2 — calamansi's root is
 unencrypted). Verified on lumquat against a detached worktree of the branch:
 
-| Gate | Result |
-| --- | --- |
-| `nix eval` calamansi drvPath | evaluates (previously: assertion failure) |
-| `nix build` calamansi toplevel | builds, full observability closure |
-| contract test | 120/120 assertions, 0 failing |
-| lumquat still evaluates | yes |
+| Gate                           | Result                                    |
+| ------------------------------ | ----------------------------------------- |
+| `nix eval` calamansi drvPath   | evaluates (previously: assertion failure) |
+| `nix build` calamansi toplevel | builds, full observability closure        |
+| contract test                  | 120/120 assertions, 0 failing             |
+| lumquat still evaluates        | yes                                       |
 
 The original diagnosis, kept for context:
 
@@ -177,7 +177,7 @@ replaced the placeholder on box-311, and — correctly — `nixos-generate-confi
 does **not** write `boot.loader`; that goes in `configuration.nix`. Neither
 box-311's `configuration.nix` nor its hardware file declares one.
 
-Our branch is not affected only because our *placeholder*
+Our branch is not affected only because our _placeholder_
 `hardware-configuration.nix` happens to carry `boot.loader.systemd-boot.enable`
 (lines ~44-50). That placeholder is superseded by the real file, so the stanza
 must be re-added where the real hardware file expects it. Calamansi is EFI, so
@@ -251,24 +251,24 @@ These are code-complete but were never run on a real observability host.
 gated on calamansi running, not on more code. The on-host boxes are what
 distinguish "In Review" from "Done" here:
 
-| Box | What it adds | What still needs the host |
-| --- | --- | --- |
-| BOX-326 | the `my.observability` option set | Grafana over the tailnet as the Tailscale identity, not reachable from LAN; CPU/memory visible; VM dashboards render |
-| BOX-327 | remote agent, GPU telemetry, Host detail dashboard | lumquat's CPU/mem/disk/temps/GPU in Grafana; ingest port closed to all but lumquat; vmagent buffer replays across a calamansi outage |
-| BOX-329 | vmalert, Alertmanager, Pushover, watchdog | a failed test unit on lumquat produces a Pushover alert then a resolve; stopping Alertmanager trips healthchecks.io |
-| BOX-330 | journal shipping, VictoriaLogs | container logs by `CONTAINER_NAME`, unit logs by `_SYSTEMD_UNIT`; calamansi's own journal searchable; logs survive a calamansi outage |
-| BOX-331 | container metrics, llama.cpp scrape targets | every container's state/restarts and tokens/s per model; a forced restart loop raises the crash-loop alert |
-| BOX-334 | storage2 over SNMPv3 | fans/temps/drive I/O visible; blocking SNMP raises the unreachable alert |
+| Box     | What it adds                                       | What still needs the host                                                                                                             |
+| ------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| BOX-326 | the `my.observability` option set                  | Grafana over the tailnet as the Tailscale identity, not reachable from LAN; CPU/memory visible; VM dashboards render                  |
+| BOX-327 | remote agent, GPU telemetry, Host detail dashboard | lumquat's CPU/mem/disk/temps/GPU in Grafana; ingest port closed to all but lumquat; vmagent buffer replays across a calamansi outage  |
+| BOX-329 | vmalert, Alertmanager, Pushover, watchdog          | a failed test unit on lumquat produces a Pushover alert then a resolve; stopping Alertmanager trips healthchecks.io                   |
+| BOX-330 | journal shipping, VictoriaLogs                     | container logs by `CONTAINER_NAME`, unit logs by `_SYSTEMD_UNIT`; calamansi's own journal searchable; logs survive a calamansi outage |
+| BOX-331 | container metrics, llama.cpp scrape targets        | every container's state/restarts and tokens/s per model; a forced restart loop raises the crash-loop alert                            |
+| BOX-334 | storage2 over SNMPv3                               | fans/temps/drive I/O visible; blocking SNMP raises the unreachable alert                                                              |
 
 Then the Backlog ones that unblock once calamansi exists:
 
-| Box | What it adds |
-| --- | --- |
-| BOX-332 | textfile checks, bifrost log dashboard |
+| Box     | What it adds                             |
+| ------- | ---------------------------------------- |
+| BOX-332 | textfile checks, bifrost log dashboard   |
 | BOX-335 | syslog/CEF from the gateway and storage2 |
-| BOX-336 | metrics backup |
-| BOX-337 | log archive to storage2 |
-| BOX-340 | Todo |
+| BOX-336 | metrics backup                           |
+| BOX-337 | log archive to storage2                  |
+| BOX-340 | Todo                                     |
 
 **BOX-338 is Done** — Overview dashboard, verified building and 120/120
 contract assertions on lumquat. Its one unfinished criterion is the
@@ -284,11 +284,11 @@ cannot reach `main` before that branch does. There is **no PR for box-311 yet**
 
 Status of the two branches:
 
-| | |
-| --- | --- |
-| box-311 vs `main` | 51 commits ahead, 1 behind (`cb04d37`, the Darwin NLB fix — merge it in, it does not conflict: box-311 touches `darwin-builder.nix` not at all) |
-| this branch vs box-311 | 10 commits ahead; the whole stack fits on one branch now |
-| box-311 evaluates? | **Yes** — fixed in `37ae5dc` |
+|                        |                                                                                                                                                 |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| box-311 vs `main`      | 51 commits ahead, 1 behind (`cb04d37`, the Darwin NLB fix — merge it in, it does not conflict: box-311 touches `darwin-builder.nix` not at all) |
+| this branch vs box-311 | 10 commits ahead; the whole stack fits on one branch now                                                                                        |
+| box-311 evaluates?     | **Yes** — fixed in `37ae5dc`                                                                                                                    |
 
 The order is forced:
 
@@ -329,8 +329,7 @@ under it are host-verified.
 
 ## Ticket states as of this writing
 
-Done: BOX-315, 319, 320, 322, 328, 338, 339, 341 (Won't Fix), 342 (Won't Fix),
-343.
+Done: BOX-315, 319, 320, 322, 328, 338, 339, 341 (Won't Fix), 342 (Won't Fix), 343.
 In Review: BOX-326, 327, 329, 330, 331, 334.
 Backlog: BOX-324, 325, 332, 335, 336, 337.
 Todo: BOX-340.

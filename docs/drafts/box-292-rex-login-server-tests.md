@@ -1,5 +1,5 @@
 <!-- Archived from the feat/box-292-rex-login-server branch (worktree
-     ~/Development/nix/nix-config) when that branch was deleted on 2026-12-03.
+     ~/Development/homelab/nix-config) when that branch was deleted on 2026-12-03.
 
      The branch implemented the Rex *login server* on lumquat (accounts-file
      allowlist, Tailscale Serve on 443, no tsnet). It was superseded before
@@ -58,6 +58,7 @@ lumquat runs the **login server**, not the shared server: no tsnet node, no
   file with older content, the switch did not install it. (The device number
   being huge is normal — `etc-activate` replaces `/etc` with the generation's
   copy on switch.)
+
 - The file the service actually reads is the one in `ExecStart`:
 
   ```
@@ -83,6 +84,7 @@ lumquat runs the **login server**, not the shared server: no tsnet node, no
   expect `ashebanow@gmail.com  Andrew Shebanow`. Note `.Self.LoginName` is
   `null` and `.Self.Tags` is `["tag:prod"]` — checked 2026-11-25 — because the
   node is tagged, which is why the accounts file names a login and not a tag.
+
 - No `ashebanow` account exists on lumquat (`getent passwd ashebanow` returns
   nothing), so `defaults` must resolve to `podman` or to `*`.
 
@@ -99,20 +101,20 @@ dialog. On lumquat, `https://<account>@lumquat…` with an account the file does
 not grant must be refused by the login server (not by Tailscale) — that is the
 accounts file being read at all.
 
-Note: the Rex *app* on a Mac creates its own node (`miraclemax-rex`,
+Note: the Rex _app_ on a Mac creates its own node (`miraclemax-rex`,
 `bergamot-rex`). Those are separate from the NixOS servers and appear in the
 tailnet only while the Mac is awake with Rex running.
 
 ## What a failure looks like
 
-| Symptom | Cause |
-| --- | --- |
-| rex.service restart loop, "cannot assign requested address" | cannot happen any more — that was the raw-listener design; if seen, the deployed generation is old |
-| rex.service fails at start, enrolment error | auth key spent/revoked; mint a new one and update BWS |
-| node appears but the app cannot connect | `allowTailnetMembers` is false (owner-only) and the app is signed into a different Tailscale account |
-| `rex -S … ls` works locally but not from the Mac | the app/Mac is using a different tailnet identity |
-| lumquat: every account refused, including `podman` | the principal in the file does not match this node's login — `tailscale status --json` shows `Self.LoginName`/`Self.Tags`, and the key must be `tailscale:<that login>` or `tailscale:tag:*` |
-| lumquat: `rex-login-server` exits with `loading accounts file` | the accounts file is invalid HuJSON or names an unknown field; rex validates at startup, so the journal names the offending entry |
+| Symptom                                                        | Cause                                                                                                                                                                                        |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| rex.service restart loop, "cannot assign requested address"    | cannot happen any more — that was the raw-listener design; if seen, the deployed generation is old                                                                                           |
+| rex.service fails at start, enrolment error                    | auth key spent/revoked; mint a new one and update BWS                                                                                                                                        |
+| node appears but the app cannot connect                        | `allowTailnetMembers` is false (owner-only) and the app is signed into a different Tailscale account                                                                                         |
+| `rex -S … ls` works locally but not from the Mac               | the app/Mac is using a different tailnet identity                                                                                                                                            |
+| lumquat: every account refused, including `podman`             | the principal in the file does not match this node's login — `tailscale status --json` shows `Self.LoginName`/`Self.Tags`, and the key must be `tailscale:<that login>` or `tailscale:tag:*` |
+| lumquat: `rex-login-server` exits with `loading accounts file` | the accounts file is invalid HuJSON or names an unknown field; rex validates at startup, so the journal names the offending entry                                                            |
 
 ## Changing the accounts file
 
