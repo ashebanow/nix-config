@@ -52,6 +52,26 @@ _Avoid_: binary cache (that also means cache.nixos.org), Cachix (that is the pub
 Reusable layers from earlier container image builds, kept so a later build of the same image can skip the steps that did not change. Only trusted runs on our own hardware may add to it; every other run only reads.
 _Avoid_: layer cache (ambiguous between one runner slot's local layers and the shared copy), registry cache
 
+**Job secret**:
+A credential a CI job reads at run time, declared per repo and delivered by Forgejo. It only ever reaches local runners, and only default-branch runs use it.
+_Avoid_: CI secret, runner credential (that is a runner's own registration)
+
+**Snapshot run**:
+A CI run of a commit made from a developer's local work (uncommitted changes and unpushed commits), run in the project's scratch repo and never reported to GitHub.
+_Avoid_: pre-commit run (that means a git hook), local run (confusable with Local runner), WIP build
+
+**Scratch repo**:
+A project's private Forgejo repo that holds only the throwaway branches snapshot runs are started from. It is not a mirror, and the GitHub bridge never sees it.
+_Avoid_: fork, sandbox repo
+
+**Hosted job**:
+A job that runs on GitHub's own runners by design (macOS, fork PRs, Dependabot), so the control plane never sees it. Every job runs in exactly one place: a job is either a hosted job or a Forgejo job, never both.
+_Avoid_: GitHub job, cloud job (rented capacity means Overflow)
+
+**Canary run**:
+A scheduled CI run that tests a repo against freshly updated inputs without committing them, to find upstream breakage before an update lands. It is never a required check and never adds to the Nix cache.
+_Avoid_: nightly build, scheduled run (that also covers runs against the pinned inputs)
+
 ## Hosts
 
 **Public cache**:
